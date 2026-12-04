@@ -63,17 +63,26 @@ struct TunnelStatusProbeImpl: TunnelStatusProbe {
 }
 
 /// `route.default` — the default route is claimed by the tunnel.
+///
+/// `NEPacketTunnelNetworkSettings` is not `Sendable`; the probe keeps only the
+/// two booleans it needs, read once at construction.
 struct RouteProbe: RouteTableProbe {
     let id = "route.default"
-    let settings: NEPacketTunnelNetworkSettings
+    let ipv4Default: Bool
+    let ipv6Default: Bool
+
+    init(settings: NEPacketTunnelNetworkSettings) {
+        ipv4Default = settings.ipv4Settings?.includedRoutes?
+            .contains { Self.isDefault($0.destinationAddress) } ?? false
+        ipv6Default = settings.ipv6Settings?.includedRoutes?
+            .contains { Self.isDefault($0.destinationAddress) } ?? false
+    }
 
     func defaultRoute(_ context: LeakContext) async throws -> LeakObservation {
-        let v4 = settings.ipv4Settings?.includedRoutes?.contains { Self.isDefault($0.destinationAddress) } ?? false
-        let v6 = settings.ipv6Settings?.includedRoutes?.contains { Self.isDefault($0.destinationAddress) } ?? false
-        guard v4 else {
+        guard ipv4Default else {
             return .fail("No IPv4 default route is claimed by the tunnel.", confidence: .measured)
         }
-        if v6 {
+        if ipv6Default {
             return .pass("IPv4 and IPv6 defaults are both claimed.", confidence: .measured)
         }
         return .warn("IPv4 default is claimed but IPv6 is not. See route.ipv6.", confidence: .measured)
@@ -90,14 +99,20 @@ struct RouteProbe: RouteTableProbe {
 /// `route.ipv6` — IPv6 is claimed, or off entirely.
 struct IPv6Probe: IPv6ClaimProbe {
     let id = "route.ipv6"
-    let settings: NEPacketTunnelNetworkSettings
+    let hasSettings: Bool
+    let defaultClaimed: Bool
+
+    init(settings: NEPacketTunnelNetworkSettings) {
+        hasSettings = settings.ipv6Settings != nil
+        defaultClaimed = settings.ipv6Settings?.includedRoutes?
+            .contains { RouteProbe.isDefault($0.destinationAddress) } ?? false
+    }
 
     func ipv6Claim(_ context: LeakContext) async throws -> LeakObservation {
-        guard let v6 = settings.ipv6Settings else {
+        guard hasSettings else {
             return .warn("IPv6 is not configured on the tunnel. If the carrier hands out IPv6, it escapes.", confidence: .measured)
         }
-        let claimed = v6.includedRoutes?.contains { RouteProbe.isDefault($0.destinationAddress) } ?? false
-        guard claimed else {
+        guard defaultClaimed else {
             return .fail("IPv6 is configured but no default route is claimed.", confidence: .measured)
         }
         return .pass("IPv6 default route is claimed by the tunnel.", confidence: .measured)
@@ -151,16 +166,11 @@ struct CanaryProbe: CanaryResolutionProbe {
     static func resolve(_ name: String) async throws -> String? {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                var hints = addrinfo(
-                    ai_flags: 0,
-                    ai_family: AF_UNSPEC,
-                    ai_socktype: Int32(SOCK_STREAM.rawValue),
-                    ai_protocol: 0,
-                    ai_addrlen: 0,
-                    ai_addr: nil,
-                    ai_canonname: nil,
-                    ai_next: nil
-                )
+                var hints = addrinfo()
+                hints.ai_flags = 0
+                hints.ai_family = AF_UNSPEC
+                hints.ai_socktype = SOCK_STREAM
+                hints.ai_protocol = 0
                 var result: UnsafeMutablePointer<addrinfo>?
                 let status = getaddrinfo(name, nil, &hints, &result)
                 defer { if result != nil { freeaddrinfo(result) } }

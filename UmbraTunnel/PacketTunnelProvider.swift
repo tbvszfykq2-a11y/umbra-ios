@@ -33,7 +33,7 @@ import FoundationExt
 /// `includeAllNetworks` is set by the app, the system holds traffic while
 /// on-demand restarts the provider, so the user sees "Reconnecting" rather than
 /// a silent leak.
-final class PacketTunnelProvider: NEPacketTunnelProvider {
+final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "com.umbra.tunnel.provider", qos: .userInitiated)
 
@@ -237,35 +237,43 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     /// Queues an outbound packet and schedules one flush per turn.
+    ///
+    /// The stack calls this from its own actor, so every mutation of
+    /// `outbound` is hopped onto the provider's serial queue first.
     private func enqueue(_ packet: Data) {
-        outbound.append(packet)
-        guard !outboundFlushScheduled else { return }
-        outboundFlushScheduled = true
         queue.async { [weak self] in
             guard let self else { return }
-            self.outboundFlushScheduled = false
-            guard !self.outbound.isEmpty else { return }
-            let batch = self.outbound
-            self.outbound.removeAll(keepingCapacity: true)
-            let families = batch.map { _ in NSNumber(value: AF_INET) }
-            self.packetFlow.writePackets(batch, withProtocols: families)
+            self.outbound.append(packet)
+            guard !self.outboundFlushScheduled else { return }
+            self.outboundFlushScheduled = true
+            self.queue.async { [weak self] in
+                guard let self else { return }
+                self.outboundFlushScheduled = false
+                guard !self.outbound.isEmpty else { return }
+                let batch = self.outbound
+                self.outbound.removeAll(keepingCapacity: true)
+                let families = batch.map { _ in NSNumber(value: AF_INET) }
+                self.packetFlow.writePackets(batch, withProtocols: families)
+            }
         }
     }
 
     // MARK: - Logging
 
     private func recordFlow(_ key: FlowKey, verdict: FlowVerdict, bytesOut: UInt64, bytesIn: UInt64) {
-        guard let log else { return }
-        let entry = AuditEntry(
-            bundleID: verdict.bundleID,
-            host: verdict.host,
-            port: verdict.port,
-            transport: key.transport,
-            verdict: Self.auditVerdict(verdict.policy),
-            bytesOut: bytesOut,
-            bytesIn: bytesIn
-        )
-        Task { await log.append(entry) }
+        queue.async { [weak self] in
+            guard let self, let log = self.log else { return }
+            let entry = AuditEntry(
+                bundleID: verdict.bundleID,
+                host: verdict.host,
+                port: verdict.port,
+                transport: key.transport,
+                verdict: Self.auditVerdict(verdict.policy),
+                bytesOut: bytesOut,
+                bytesIn: bytesIn
+            )
+            Task { await log.append(entry) }
+        }
     }
 
     private static func auditVerdict(_ policy: AppPolicy) -> AuditEntry.Verdict {

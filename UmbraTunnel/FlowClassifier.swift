@@ -113,6 +113,12 @@ actor FlowClassifier {
     init(store: PolicyStore, hosts: HostMap) {
         self.store = store
         self.hosts = hosts
+        #if !os(macOS)
+        // iOS has no public process table for a packet tunnel, so no flow can
+        // be attributed to a bundle id. Say so instead of reporting a
+        // capability the platform does not have.
+        attributionAvailable = false
+        #endif
     }
 
     /// Classifies one flow.
@@ -180,8 +186,13 @@ actor FlowClassifier {
     ///
     /// Runs on the classifier actor, so it is serialised with everything else
     /// and cannot race the cache.
+    ///
+    /// This uses `libproc`, which the iOS SDK does not ship: on iOS there is
+    /// no supported way for a packet tunnel to learn which process owns a
+    /// socket. The build therefore keeps the lookup for macOS and returns nil
+    /// on iOS, where the policy falls through to the default posture.
     private static func processName(forLocalPort port: UInt16) -> String? {
-        #if canImport(Darwin)
+        #if os(macOS)
         guard let pids = allPids() else { return nil }
         for pid in pids where pid > 0 {
             guard let fds = socketFds(for: pid) else { continue }
@@ -196,7 +207,7 @@ actor FlowClassifier {
         #endif
     }
 
-    #if canImport(Darwin)
+    #if os(macOS)
     private struct SocketFd {
         let localPort: UInt16
     }
