@@ -5,8 +5,11 @@ A local-only, fail-closed packet tunnel for iOS. No server, no account, no SDKs.
 ## What you need
 
 - macOS with Xcode 16 or later, and the iOS 17 SDK.
-- An Apple Developer account. A free personal team works for a device build;
-  the Network Extension entitlement is self-serve, so no request to Apple is
+- A **paid** Apple Developer Program membership. A free Personal Team cannot
+  provision `com.apple.developer.networking.networkextension`
+  (`packet-tunnel-provider`) or App Groups — Apple grants neither to free
+  teams, and SideStore/AltStore re-signing cannot add them. On a paid team the
+  entitlement is self-serve in the developer portal, so no request to Apple is
   needed.
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
   The project file is generated from `project.yml` so the target layout is
@@ -22,15 +25,21 @@ open Umbra.xcodeproj
 Then, in Xcode:
 
 1. Select the `Umbra` target, **Signing & Capabilities**, and pick your team.
-   Do the same for `UmbraTunnel`. Both must use the same team or the shared
-   keychain and App Group will not line up.
+   Add **Network Extensions** (Packet Tunnel), **App Groups**
+   (`group.com.umbra.app.umbra`) and **Keychain Sharing**. Do the same for
+   `UmbraTunnel`. Both must use the same team and the same group, or the
+   shared keychain and App Group will not line up.
 2. Set `DEVELOPMENT_TEAM` in `project.yml` if you would rather not click.
 3. Change the bundle identifiers if `com.umbra.app.umbra` is taken on your
-   account. If you do, change all four places: `project.yml`, both
-   `Info.plist`s, both `.entitlements` files, and the two constants in
+   account. If you do, change every place: `project.yml`, both `Info.plist`s,
+   both `.entitlements` files, and the two constants in
    `Umbra/Support/TunnelController.swift` and `UmbraTunnel/TunnelConstants.swift`.
 4. Build to a **device**. The simulator has no Network Extension and no Secure
    Enclave; the app runs against the mock controller there and says so.
+
+`project.yml` deliberately has no `info:` block: XcodeGen would regenerate and
+overwrite the hand-written `Info.plist`s, dropping `NSExtension` and the
+`Umbra*` keys. `INFOPLIST_FILE` points at the committed files instead.
 
 ## First run
 
@@ -63,28 +72,25 @@ docs/                  Architecture, crypto, threat model, implementation notes
 
 ## What is verified, and what is not
 
-Verified here, on Linux, by compiling and running the real extension sources
-against framework shims:
+Verified in this repo:
 
-- The DNS sink answers the canary from its own table, answers the DoH
-  bootstrap name without recursing, and returns SERVFAIL for anything else
-  rather than falling back to a plaintext resolver.
-- A blocked app's SYN is refused with a correctly addressed RST; a blocked
-  UDP datagram is dropped; DNS to the tunnel's own resolver is answered even
-  under deny-all.
-- All 14 catalogue checks have a probe, and the sweep grades.
-- The app-side kill-switch checks pass when armed and fail when disarmed.
-- The IPv6 formatter emits RFC 5952 canonical form.
-- The sealed log writes a real file, the host name is not readable in it, and
-  a relaunch replays the entry rather than starting empty.
+- `UmbraCore` builds and all 71 tests pass on Linux with Swift 6.4.3,
+  including the RFC 8439 ChaCha20-Poly1305 vectors and the RFC 5869 HKDF
+  vectors, the replay window, the record layer's tamper cases, and the leak
+  scoring rules. Run them with `cd UmbraCore && swift test`.
+- The iOS app and its packet-tunnel extension compile for arm64 against the
+  iOS 18.5 SDK, and the IPA contains a correctly structured `.appex`
+  (`NSExtensionPointIdentifier = com.apple.networkextension.packet-tunnel`).
+  CI does this on every push.
 
-Not verified here, because they need a device:
+Not verified in this repo:
 
-- `NEPacketTunnelProvider` actually being started by the system, and the
-  settings being accepted.
-- The Secure Enclave ECDH, and the shared keychain access group resolving.
-- Real DoH round trips, and `getaddrinfo` inside the tunnel.
-- Throughput and memory under load.
+- The extension actually being started by the system, and its settings being
+  accepted. That needs a signed device build.
+- The DNS sink, packet codec, userspace stack and probes at runtime. They
+  compile, but no harness here executes them.
+- Real DoH round trips, `getaddrinfo` inside the tunnel, throughput and memory
+  under load.
 
 ## Known limits
 
@@ -93,3 +99,13 @@ version: a local tunnel hides your traffic from the local network and from
 anyone reading the device's storage. It does **not** hide your IP from the far
 end, because there is no far end to hide behind. That is the trade you chose
 by going serverless.
+
+Two limits are worth stating up front:
+
+- **Per-app policy does not work on iOS.** A packet tunnel receives packets,
+  not bundle identifiers. `libproc` is macOS-only and private on iOS, so on a
+  device every flow is `unknown` and takes the default posture. The supported
+  per-app mechanism is a `NEFilterDataProvider`, which is a different
+  extension type. See `docs/IMPLEMENTATION.md`.
+- **A free Personal Team cannot run this.** The Network Extension and App
+  Group entitlements require a paid team and a signed build from Xcode.

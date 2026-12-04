@@ -67,10 +67,13 @@ every existing flow degrading. A visible failure beats a slow one.
 
 ## Flow classification
 
-The packet layer gives you addresses and ports, not bundle identifiers. Three
-sources, in order:
+The packet layer gives you addresses and ports, not bundle identifiers. On
+macOS the classifier reads the process table with `libproc`; the iOS SDK does
+not ship those APIs, and a packet tunnel has no supported way to learn which
+app owns a socket. On iOS, therefore, attribution is unavailable and every
+flow takes the default posture. The lookup order is:
 
-1. **The flow's own metadata**, where the system provides it.
+1. **The process table** (`proc_pidinfo` / `proc_name`), on macOS only.
 2. **A reverse lookup of the destination** against the audit log's recent
    hosts, which is cheap and usually right for a repeat connection.
 3. **The default posture**, when neither answers. Default is deny.
