@@ -41,8 +41,6 @@ targets:
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_EMIT_LOC_STRINGS: YES
-    info:
-      path: Umbra/Info.plist
 
   UmbraTunnel:
     type: app-extension
@@ -61,8 +59,6 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
-    info:
-      path: UmbraTunnel/Info.plist
 
 schemes:
   Umbra:
