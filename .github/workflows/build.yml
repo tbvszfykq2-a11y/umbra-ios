@@ -19,4 +19,4 @@ jobs:
       scheme: Umbra
       bundle_id: com.umbra.app.umbra
       configuration: Release
-      runner: macos-15
+      runner: macos-15-intel
