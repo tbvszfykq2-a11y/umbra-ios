@@ -40,12 +40,12 @@ struct HomeView: View {
     private var stateBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(model.state.headline)
-                .font(Tokens.Type.title)
+                .font(Tokens.Typography.title)
                 .foregroundStyle(stateTint)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Text(model.state.detail)
-                .font(Tokens.Type.body)
+                .font(Tokens.Typography.body)
                 .foregroundStyle(Tokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -70,7 +70,7 @@ struct HomeView: View {
         } label: {
             HStack {
                 Text(model.primaryActionLabel)
-                    .font(Tokens.Type.heading)
+                    .font(Tokens.Typography.heading)
                 Spacer()
                 if model.isBusy {
                     ProgressView().tint(Tokens.Ink.inverse)
@@ -96,10 +96,10 @@ struct HomeView: View {
                     .frame(width: 2)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Traffic held")
-                        .font(Tokens.Type.monoStrong)
+                        .font(Tokens.Typography.monoStrong)
                         .foregroundStyle(Tokens.Signal.alarm)
                     Text(sentence)
-                        .font(Tokens.Type.caption)
+                        .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -146,7 +146,7 @@ struct HomeView: View {
                 )
             } else {
                 Text("Key health unavailable — the extension is not answering.")
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Ink.tertiary)
             }
         }
@@ -161,20 +161,20 @@ struct HomeView: View {
                 HStack(spacing: 10) {
                     GradeChip(grade: report.grade)
                     Text("\(report.score)/100")
-                        .font(Tokens.Type.numeric(15))
+                        .font(Tokens.Typography.numeric(15))
                         .foregroundStyle(Tokens.Ink.secondary)
                     Spacer()
                 }
                 Text(report.grade.summary)
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("\(report.failures.count) failed · \(report.warnings.count) warned · \(report.results.count) checks")
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.tertiary)
             } else {
                 Text("No sweep has run on this device yet.")
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Ink.tertiary)
             }
         }
@@ -184,10 +184,10 @@ struct HomeView: View {
         HairlineCard(padding: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Last error")
-                    .font(Tokens.Type.monoStrong)
+                    .font(Tokens.Typography.monoStrong)
                     .foregroundStyle(Tokens.Signal.alarm)
                 Text(fault)
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -204,7 +204,7 @@ struct HomeView: View {
                 HStack {
                     SectionHeader(title: "Transitions", detail: "In memory only. The sealed log is the durable record.")
                     Image(systemName: showTransitions ? "chevron.up" : "chevron.down")
-                        .font(Tokens.Type.caption)
+                        .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.Ink.tertiary)
                 }
             }
@@ -215,20 +215,20 @@ struct HomeView: View {
             if showTransitions {
                 if model.transitions.isEmpty {
                     Text("Nothing recorded this session.")
-                        .font(Tokens.Type.caption)
+                        .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.Ink.tertiary)
                 } else {
                     ForEach(model.transitions.prefix(20)) { transition in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(TimeFormat.clock(transition.at))
-                                .font(Tokens.Type.mono)
+                                .font(Tokens.Typography.mono)
                                 .foregroundStyle(Tokens.Ink.tertiary)
                             Text(transition.state.headline)
-                                .font(Tokens.Type.mono)
+                                .font(Tokens.Typography.mono)
                                 .foregroundStyle(Tokens.Ink.secondary)
                             Spacer(minLength: 8)
                             Text(transition.reason.rawValue)
-                                .font(Tokens.Type.mono)
+                                .font(Tokens.Typography.mono)
                                 .foregroundStyle(Tokens.Ink.tertiary)
                         }
                         .accessibilityElement(children: .combine)

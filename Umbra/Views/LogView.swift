@@ -14,7 +14,7 @@ struct LogView: View {
                 chainBanner
                 if model.logEntries.isEmpty {
                     Text("The log is empty. Entries appear as apps reach the network through the tunnel.")
-                        .font(Tokens.Type.caption)
+                        .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.Ink.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -53,10 +53,10 @@ struct LogView: View {
                     .frame(width: 2)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(chainTitle)
-                        .font(Tokens.Type.monoStrong)
+                        .font(Tokens.Typography.monoStrong)
                         .foregroundStyle(chainTint)
                     Text(chainDetail)
-                        .font(Tokens.Type.caption)
+                        .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -124,35 +124,35 @@ private struct LogRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(entry.host)
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
                 Text(verdictLabel)
-                    .font(Tokens.Type.monoStrong)
+                    .font(Tokens.Typography.monoStrong)
                     .foregroundStyle(verdictTint)
             }
             HStack(spacing: 8) {
                 Text(entry.bundleID)
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
                 Text("\(entry.transport)/\(String(entry.port))")
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.tertiary)
             }
             HStack(spacing: 10) {
                 Text(TimeFormat.clock(entry.at))
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.tertiary)
                 Text("↑ \(ByteFormat.string(entry.bytesOut))")
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.secondary)
                 Text("↓ \(ByteFormat.string(entry.bytesIn))")
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.secondary)
                 Spacer()
             }

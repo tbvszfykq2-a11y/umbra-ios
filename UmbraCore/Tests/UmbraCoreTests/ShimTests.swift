@@ -25,7 +25,7 @@ final class ShimTests: XCTestCase {
     }
     func testHKDFRFC5869Case1() {
         let ikm = SymmetricKey(data: Data(hex: "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"))
-        let okm = HKDF.deriveKey(inputKeyMaterial: ikm, salt: Data(hex: "000102030405060708090a0b0c"), info: Data(hex: "f0f1f2f3f4f5f6f7f8f9"), outputByteCount: 42)
+        let okm = HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: Data(hex: "000102030405060708090a0b0c"), info: Data(hex: "f0f1f2f3f4f5f6f7f8f9"), outputByteCount: 42)
         XCTAssertEqual(okm.data.hexString, "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
     }
 }

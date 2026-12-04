@@ -74,14 +74,13 @@ public enum RootSecretStore {
     /// process runs. The Info.plist key is the fallback for the simulator,
     /// where there is no entitlement.
     public static var accessGroup: String {
-        if let task = SecTaskCreateFromSelf(nil),
-           let value = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil),
-           let groups = value as? [String],
-           let first = groups.first {
-            return first
-        }
+        // The Info.plist value is expanded at build time from
+        // `$(AppIdentifierPrefix)`, so it carries the team prefix without
+        // needing the macOS-only SecTask API (which the iOS SDK does not
+        // expose).
         if let declared = Bundle.main.object(forInfoDictionaryKey: "UmbraKeychainAccessGroup") as? String,
-           !declared.isEmpty {
+           !declared.isEmpty,
+           !declared.contains("$(") {
             return declared
         }
         return groupSuffix

@@ -51,9 +51,12 @@ public enum Tokens {
         public static let accent = Color(hex: 0x5EEAD4)
     }
 
-    // MARK: - Type
+    // MARK: - Typography
+    //
+    // Not `Type`: a nested member with that name collides with the
+    // `Foo.Type` metatype expression.
 
-    public enum Type {
+    public enum Typography {
         /// Display numerals: tunnel uptime, byte counters, key counters.
         public static func numeric(_ size: CGFloat) -> Font {
             .system(size: size, weight: .medium, design: .monospaced)

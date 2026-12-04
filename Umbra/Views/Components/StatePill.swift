@@ -8,7 +8,7 @@ struct StatePill: View {
 
     var body: some View {
         Text(state.headline)
-            .font(Tokens.Type.monoStrong)
+            .font(Tokens.Typography.monoStrong)
             .foregroundStyle(tint)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)

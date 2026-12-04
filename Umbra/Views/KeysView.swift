@@ -40,7 +40,7 @@ struct KeysView: View {
                 )
             } else {
                 Text("Key health unavailable — the extension is not answering.")
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Ink.tertiary)
                     .padding(.top, 10)
             }
@@ -61,12 +61,12 @@ struct KeysView: View {
                 Text(health.isDue
                      ? "Rotation is due. The next seal will rotate before it writes."
                      : "Within budget. Nothing to do.")
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(health.isDue ? Tokens.Signal.alarm : Tokens.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("No reading available.")
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Ink.tertiary)
             }
         }
@@ -80,20 +80,20 @@ struct KeysView: View {
             )
             if let fingerprint = model.fingerprint {
                 Text(fingerprint)
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel("Root fingerprint \(fingerprint)")
             } else {
                 Text("No root key yet. It is created on first use.")
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Ink.tertiary)
             }
             Text(Keychain.secureEnclaveAvailable
                  ? "Held in the Secure Enclave. The private half never leaves it."
                  : "No Secure Enclave on this device: the key is a software key in the keychain.")
-                .font(Tokens.Type.caption)
+                .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Ink.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -106,7 +106,7 @@ struct KeysView: View {
             } label: {
                 HStack {
                     Text(model.isRotating ? "Rotating…" : "Rotate now")
-                        .font(Tokens.Type.heading)
+                        .font(Tokens.Typography.heading)
                     Spacer()
                     if model.isRotating {
                         ProgressView().tint(Tokens.Ink.inverse)
@@ -124,13 +124,13 @@ struct KeysView: View {
             .accessibilityHint("Starts a new epoch immediately")
 
             Text("Rotating does not re-seal anything already written. Old epochs stay readable, which is why the log survives a rotation.")
-                .font(Tokens.Type.caption)
+                .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Ink.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let fault = model.fault {
                 Text(fault)
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Signal.alarm)
                     .fixedSize(horizontal: false, vertical: true)
             }

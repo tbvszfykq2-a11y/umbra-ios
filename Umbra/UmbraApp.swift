@@ -54,7 +54,7 @@ struct RootView: View {
                                 AboutView()
                             } label: {
                                 Text("About")
-                                    .font(Tokens.Type.caption)
+                                    .font(Tokens.Typography.caption)
                                     .foregroundStyle(Tokens.Ink.secondary)
                             }
                             .accessibilityLabel("About Umbra and its limits")

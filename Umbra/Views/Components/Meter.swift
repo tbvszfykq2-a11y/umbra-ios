@@ -21,7 +21,7 @@ struct Meter: View {
             .clipShape(Capsule())
             .overlay(Capsule().strokeBorder(Tokens.Line.hairline, lineWidth: Tokens.Metric.hairline))
             Text(label)
-                .font(Tokens.Type.caption)
+                .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Ink.tertiary)
         }
         .accessibilityElement(children: .ignore)

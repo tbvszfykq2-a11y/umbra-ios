@@ -42,7 +42,7 @@ struct LeakView: View {
             } label: {
                 HStack {
                     Text(model.isSweeping ? "Sweeping…" : "Run sweep")
-                        .font(Tokens.Type.heading)
+                        .font(Tokens.Typography.heading)
                     Spacer()
                     if model.isSweeping {
                         ProgressView().tint(Tokens.Ink.inverse)
@@ -61,7 +61,7 @@ struct LeakView: View {
 
             if let fault = model.fault {
                 Text(fault)
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Signal.alarm)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -70,7 +70,7 @@ struct LeakView: View {
 
     private var emptyBlock: some View {
         Text("No sweep has run yet. Until one has, nothing on the Home screen about leaks is measured.")
-            .font(Tokens.Type.caption)
+            .font(Tokens.Typography.caption)
             .foregroundStyle(Tokens.Ink.tertiary)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -82,24 +82,24 @@ struct LeakView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
                     Text(report.grade.label)
-                        .font(Tokens.Type.numeric(44))
+                        .font(Tokens.Typography.numeric(44))
                         .foregroundStyle(gradeTint(report.grade))
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(report.score)/100")
-                            .font(Tokens.Type.numeric(15))
+                            .font(Tokens.Typography.numeric(15))
                             .foregroundStyle(Tokens.Ink.secondary)
                         Text(report.finishedAt.formatted(.dateTime.hour().minute()))
-                            .font(Tokens.Type.mono)
+                            .font(Tokens.Typography.mono)
                             .foregroundStyle(Tokens.Ink.tertiary)
                     }
                     Spacer()
                 }
                 Text(report.grade.summary)
-                    .font(Tokens.Type.body)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(Tokens.Ink.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("\(report.failures.count) failed · \(report.warnings.count) warned · \(report.results.count) checks")
-                    .font(Tokens.Type.mono)
+                    .font(Tokens.Typography.mono)
                     .foregroundStyle(Tokens.Ink.tertiary)
             }
         }
@@ -164,7 +164,7 @@ private struct ResultRow: View {
                         .frame(maxHeight: .infinity)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(result.check.title)
-                            .font(Tokens.Type.body)
+                            .font(Tokens.Typography.body)
                             .foregroundStyle(Tokens.Ink.primary)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -173,7 +173,7 @@ private struct ResultRow: View {
                             ConfidenceChip(confidence: result.confidence)
                             Spacer(minLength: 4)
                             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                                .font(Tokens.Type.caption)
+                                .font(Tokens.Typography.caption)
                                 .foregroundStyle(Tokens.Ink.tertiary)
                         }
                     }
@@ -187,18 +187,18 @@ private struct ResultRow: View {
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(result.check.consequence)
-                        .font(Tokens.Type.caption)
+                        .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("method")
-                        .font(Tokens.Type.caption)
+                        .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.Ink.tertiary)
                     Text(result.check.method)
-                        .font(Tokens.Type.mono)
+                        .font(Tokens.Typography.mono)
                         .foregroundStyle(Tokens.Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("observed: \(result.observed)")
-                        .font(Tokens.Type.mono)
+                        .font(Tokens.Typography.mono)
                         .foregroundStyle(Tokens.Ink.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -214,7 +214,7 @@ private struct ResultRow: View {
 
     private var outcomeChip: some View {
         Text(result.outcome.label)
-            .font(Tokens.Type.monoStrong)
+            .font(Tokens.Typography.monoStrong)
             .foregroundStyle(outcomeTint)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)

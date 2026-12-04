@@ -160,7 +160,7 @@ public enum RecordLayer {
         for shift in stride(from: 24, through: 0, by: -8) {
             salt.append(UInt8((epoch >> UInt32(shift)) & 0xFF))
         }
-        return HKDF.deriveKey(
+        return HKDF<SHA256>.deriveKey(
             inputKeyMaterial: SymmetricKey(data: rootSecret),
             salt: salt,
             info: Data(purpose.rawValue.utf8),
@@ -223,7 +223,8 @@ public enum RecordLayer {
         let tag = Data(bytes[(headerLength + Int(header.length))...])
         let nonce = try makeNonce(epoch: header.epoch, counter: header.counter)
 
-        let box = try ChaChaPoly.SealedBox(combined: nonce.data + ciphertext + tag)
+        let nonceBytes = nonce.withUnsafeBytes { Data($0) }
+        let box = try ChaChaPoly.SealedBox(combined: nonceBytes + ciphertext + tag)
         let plaintext: Data
         do {
             plaintext = try ChaChaPoly.open(box, using: key, authenticating: aad)

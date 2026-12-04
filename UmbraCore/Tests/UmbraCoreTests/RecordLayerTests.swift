@@ -58,7 +58,7 @@ final class RecordLayerTests: XCTestCase {
             let record = try RecordLayer.seal(Data("x".utf8), key: key(), epoch: 1, state: &send)
             let header = try RecordLayer.Header.decode(record)
             let nonce = try RecordLayer.makeNonce(epoch: header.epoch, counter: header.counter)
-            XCTAssertTrue(nonces.insert(nonce.data).inserted, "nonce repeated at counter \(header.counter)")
+            XCTAssertTrue(nonces.insert(nonce.withUnsafeBytes { Data($0) }).inserted, "nonce repeated at counter \(header.counter)")
         }
         XCTAssertEqual(send.counter, 500)
     }

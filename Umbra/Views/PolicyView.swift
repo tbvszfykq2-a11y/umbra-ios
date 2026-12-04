@@ -48,7 +48,7 @@ struct PolicyView: View {
             .accessibilityValue(model.defaultPosture.label)
 
             Text(model.defaultPosture.detail)
-                .font(Tokens.Type.caption)
+                .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Consequence: \(model.defaultPosture.detail)")
@@ -60,11 +60,11 @@ struct PolicyView: View {
     private var searchBlock: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(Tokens.Type.caption)
+                .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Ink.tertiary)
                 .accessibilityHidden(true)
             TextField("Filter by name or bundle id", text: $query)
-                .font(Tokens.Type.body)
+                .font(Tokens.Typography.body)
                 .foregroundStyle(Tokens.Ink.primary)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -101,7 +101,7 @@ struct PolicyView: View {
             )
             if visible.isEmpty {
                 Text("No app matches “\(query)”.")
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Ink.tertiary)
                     .padding(.top, 12)
             } else {
@@ -123,17 +123,17 @@ private struct PolicyRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(rule.displayName)
-                    .font(Tokens.Type.body)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(Tokens.Ink.primary)
                 if rule.isDefault {
                     Text("default")
-                        .font(Tokens.Type.mono)
+                        .font(Tokens.Typography.mono)
                         .foregroundStyle(Tokens.Ink.tertiary)
                 }
                 Spacer(minLength: 8)
             }
             Text(rule.bundleID)
-                .font(Tokens.Type.mono)
+                .font(Tokens.Typography.mono)
                 .foregroundStyle(Tokens.Ink.tertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -152,7 +152,7 @@ private struct PolicyRow: View {
             .accessibilityHint(rule.policy.detail)
 
             Text(rule.policy.detail)
-                .font(Tokens.Type.caption)
+                .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Ink.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }

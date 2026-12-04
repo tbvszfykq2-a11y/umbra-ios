@@ -36,12 +36,12 @@ struct AboutView: View {
     private var intro: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("What Umbra cannot do")
-                .font(Tokens.Type.title)
+                .font(Tokens.Typography.title)
                 .foregroundStyle(Tokens.Ink.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Text("A local tunnel does not change your IP address. The far end still sees the address your carrier or Wi-Fi gave you. What a local tunnel buys is control: which apps may talk, to what, with what metadata, and a sealed record of it.")
-                .font(Tokens.Type.body)
+                .font(Tokens.Typography.body)
                 .foregroundStyle(Tokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -53,11 +53,11 @@ struct AboutView: View {
             ForEach(Array(Self.limits.enumerated()), id: \.offset) { index, limit in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text("\(index + 1)")
-                        .font(Tokens.Type.numeric(13))
+                        .font(Tokens.Typography.numeric(13))
                         .foregroundStyle(Tokens.Ink.tertiary)
                         .frame(minWidth: 20, alignment: .trailing)
                     Text(limit)
-                        .font(Tokens.Type.body)
+                        .font(Tokens.Typography.body)
                         .foregroundStyle(Tokens.Ink.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -76,11 +76,11 @@ struct AboutView: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: "The one that matters most", detail: nil)
             Text("The carrier still sees which addresses you talk to and how much, because the traffic still leaves through their network. Volume and timing analysis against a known site is straightforward. No local-only design closes that.")
-                .font(Tokens.Type.body)
+                .font(Tokens.Typography.body)
                 .foregroundStyle(Tokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text("If you want a different IP, you need a remote exit. Umbra is built so adding one later is a protocol change, not a rewrite.")
-                .font(Tokens.Type.caption)
+                .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Ink.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }

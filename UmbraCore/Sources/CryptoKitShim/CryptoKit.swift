@@ -128,7 +128,7 @@ public enum HMAC {
 
 // MARK: - HKDF
 
-public enum HKDF {
+public enum HKDF<H> {
     public static func deriveKey(
         inputKeyMaterial: SymmetricKey,
         salt: Data,
@@ -175,6 +175,11 @@ public enum ChaChaPoly {
         public init(data: Data) throws {
             guard data.count == 12 else { throw CryptoKitError("nonce must be 12 bytes") }
             self.data = data
+        }
+
+        /// Matches the CryptoKit surface so call sites can stay portable.
+        public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R {
+            try data.withUnsafeBytes(body)
         }
     }
 

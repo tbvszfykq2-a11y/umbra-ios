@@ -8,7 +8,7 @@ struct ConfidenceChip: View {
 
     var body: some View {
         Text(confidence.label)
-            .font(Tokens.Type.mono)
+            .font(Tokens.Typography.mono)
             .foregroundStyle(tint)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)

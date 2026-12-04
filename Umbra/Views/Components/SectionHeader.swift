@@ -10,12 +10,12 @@ struct SectionHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title.uppercased())
-                .font(Tokens.Type.caption)
+                .font(Tokens.Typography.caption)
                 .tracking(1.2)
                 .foregroundStyle(Tokens.Ink.tertiary)
             if let detail {
                 Text(detail)
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

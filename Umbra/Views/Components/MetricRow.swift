@@ -13,17 +13,17 @@ struct MetricRow: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
                 Text(label)
-                    .font(Tokens.Type.body)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(Tokens.Ink.secondary)
                 Spacer(minLength: 12)
                 Text(value)
-                    .font(Tokens.Type.numeric(15))
+                    .font(Tokens.Typography.numeric(15))
                     .foregroundStyle(tint)
                     .monospacedDigit()
             }
             if let detail {
                 Text(detail)
-                    .font(Tokens.Type.caption)
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Ink.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }

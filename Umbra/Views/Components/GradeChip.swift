@@ -10,10 +10,10 @@ struct GradeChip: View {
     var body: some View {
         HStack(spacing: 6) {
             Text("grade")
-                .font(Tokens.Type.caption)
+                .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Ink.tertiary)
             Text(grade.label)
-                .font(Tokens.Type.numeric(compact ? 13 : 15))
+                .font(Tokens.Typography.numeric(compact ? 13 : 15))
                 .foregroundStyle(tint)
         }
         .padding(.horizontal, 10)
