@@ -57,21 +57,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     // MARK: - Lifecycle
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
+        // NetworkExtension's completion handler is not Sendable, and `Task`
+        // takes a sending closure. Transfer it explicitly; it is called once.
+        let completion = StartCompletion(handler: completionHandler)
         Task {
             do {
                 try await bringUp()
-                completionHandler(nil)
+                completion.call(nil)
             } catch {
                 await tearDown()
-                completionHandler(error)
+                completion.call(error)
             }
         }
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        let completion = StopCompletion(handler: completionHandler)
         Task {
             await tearDown()
-            completionHandler()
+            completion.call()
         }
     }
 
@@ -287,9 +291,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     // MARK: - App channel
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
+        let completion = MessageCompletion(handler: completionHandler)
         Task {
             let reply = await respond(to: messageData)
-            completionHandler?(try? JSONEncoder().encode(reply))
+            completion.call(try? JSONEncoder().encode(reply))
         }
     }
 
@@ -386,4 +391,26 @@ enum ProviderError: Error, CustomStringConvertible {
         case .noAppGroup: return "The App Group container is unavailable. Check the entitlement."
         }
     }
+}
+
+// MARK: - Completion transfer
+//
+// The NetworkExtension completion handlers are plain escaping closures, which
+// are not `Sendable`. `Task` takes a sending closure in Swift 6, so the
+// handlers are moved into these boxes first. Each handler is invoked exactly
+// once, from one task.
+
+private struct StartCompletion: @unchecked Sendable {
+    let handler: (Error?) -> Void
+    func call(_ error: Error?) { handler(error) }
+}
+
+private struct StopCompletion: @unchecked Sendable {
+    let handler: () -> Void
+    func call() { handler() }
+}
+
+private struct MessageCompletion: @unchecked Sendable {
+    let handler: ((Data?) -> Void)?
+    func call(_ data: Data?) { handler?(data) }
 }
