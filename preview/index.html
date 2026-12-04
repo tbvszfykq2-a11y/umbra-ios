@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Umbra — design preview</title>
+<style>
+  :root {
+    --base: #07080A; --raised: #0E1014; --overlay: #14171D; --inset: #1A1E26;
+    --hairline: #23272F; --strong: #343A45; --focus: #5EEAD4;
+    --ink: #F2F4F8; --ink2: #A8AFBD; --ink3: #6E7686;
+    --secure: #4ADE80; --caution: #FBBF24; --alarm: #F87171;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0B0C0F; color: var(--ink); font-family: var(--sans);
+    -webkit-font-smoothing: antialiased; padding: 40px 20px 80px;
+    display: flex; flex-direction: column; align-items: center; gap: 32px;
+  }
+  .masthead { max-width: 1180px; width: 100%; }
+  .masthead h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+  .masthead p { color: var(--ink2); font-size: 14px; margin-top: 8px; max-width: 74ch; line-height: 1.55; }
+  .masthead .rule { height: 1px; background: var(--hairline); margin: 20px 0; }
+  .masthead .note { font-family: var(--mono); font-size: 11px; color: var(--ink3); }
+
+  .rack { display: flex; gap: 28px; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+  .bay { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  .bay > .label { font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--ink3); }
+
+  .phone {
+    width: 372px; height: 780px; border-radius: 44px; background: var(--base);
+    border: 1px solid var(--strong); overflow: hidden; position: relative;
+    display: flex; flex-direction: column; box-shadow: 0 24px 60px rgba(0,0,0,.6);
+  }
+  .statusbar { height: 46px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 26px; font-size: 12px; font-weight: 600; color: var(--ink); flex: 0 0 auto; }
+  .statusbar .right { display: flex; gap: 5px; align-items: center; opacity: .85; }
+  .notch { position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    width: 104px; height: 26px; background: #000; border-radius: 14px; }
+
+  .screen { flex: 1; overflow-y: auto; padding: 4px 20px 20px; scrollbar-width: none; }
+  .screen::-webkit-scrollbar { display: none; }
+
+  .navtitle { font-size: 30px; font-weight: 600; letter-spacing: -0.025em; margin: 6px 0 2px; }
+  .navsub { font-size: 12px; color: var(--ink3); font-family: var(--mono); letter-spacing: .04em; }
+
+  .card { background: var(--raised); border: 1px solid var(--hairline); border-radius: 14px; padding: 16px; }
+  .card + .card { margin-top: 10px; }
+  .card.inset { background: var(--inset); }
+
+  .sect { font-family: var(--mono); font-size: 12px; letter-spacing: .16em; text-transform: uppercase;
+    color: var(--ink3); margin: 26px 0 10px; display: flex; justify-content: space-between; align-items: baseline; }
+  .sect .count { color: var(--ink3); }
+
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono);
+    font-size: 11px; letter-spacing: .09em; text-transform: uppercase; padding: 4px 9px;
+    border-radius: 999px; border: 1px solid var(--hairline); color: var(--ink2); }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.secure { color: var(--secure); border-color: rgba(74,222,128,.35); background: rgba(74,222,128,.08); }
+  .pill.caution { color: var(--caution); border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.08); }
+  .pill.alarm { color: var(--alarm); border-color: rgba(248,113,113,.35); background: rgba(248,113,113,.08); }
+  .pill.muted { color: var(--ink3); }
+
+  .hero { padding: 22px 0 4px; }
+  .hero .state { font-size: 40px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.05; }
+  .hero .state.secure { color: var(--secure); }
+  .hero .state.caution { color: var(--caution); }
+  .hero .state.alarm { color: var(--alarm); }
+  .hero .detail { font-size: 14px; color: var(--ink2); margin-top: 10px; line-height: 1.5; max-width: 30ch; }
+
+  .primary { margin-top: 20px; width: 100%; height: 54px; border-radius: 12px; border: 1px solid var(--strong);
+    background: var(--overlay); color: var(--ink); font-size: 16px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; gap: 9px; cursor: pointer; }
+  .primary.on { background: rgba(248,113,113,.1); border-color: rgba(248,113,113,.4); color: var(--alarm); }
+  .primary.off { background: rgba(74,222,128,.1); border-color: rgba(74,222,128,.4); color: var(--secure); }
+
+  .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--hairline);
+    border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden; margin-top: 16px; }
+  .metric { background: var(--raised); padding: 13px 14px; }
+  .metric .k { font-family: var(--mono); font-size: 12px; letter-spacing: .13em; text-transform: uppercase; color: var(--ink3); }
+  .metric .v { font-family: var(--mono); font-size: 19px; margin-top: 5px; font-weight: 500; }
+  .metric .v small { font-size: 11px; color: var(--ink3); font-weight: 400; }
+
+  .meter { height: 4px; background: var(--inset); border-radius: 2px; overflow: hidden; margin-top: 9px; }
+  .meter > i { display: block; height: 100%; background: var(--secure); }
+  .meter.warm > i { background: var(--caution); }
+  .meter.due > i { background: var(--alarm); }
+
+  .row { display: flex; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--hairline); }
+  .row:last-child { border-bottom: 0; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .name { font-size: 14px; font-weight: 500; }
+  .row .sub { font-family: var(--mono); font-size: 12px; color: var(--ink3); margin-top: 3px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .seg { display: flex; border: 1px solid var(--hairline); border-radius: 8px; overflow: hidden; flex: 0 0 auto; }
+  .seg span { font-family: var(--mono); font-size: 11px; letter-spacing: .05em; text-transform: uppercase;
+    padding: 6px 7px; color: var(--ink3); border-right: 1px solid var(--hairline); }
+  .seg span:last-child { border-right: 0; }
+  .seg span.on { background: var(--inset); color: var(--ink); }
+  .seg span.on.block { color: var(--alarm); }
+  .seg span.on.tunnel { color: var(--focus); }
+
+  .grade { display: flex; align-items: center; gap: 16px; }
+  .grade .letter { font-family: var(--mono); font-size: 46px; font-weight: 600; line-height: 1; }
+  .grade .letter.a { color: var(--secure); }
+  .grade .letter.c { color: var(--caution); }
+  .grade .letter.f { color: var(--alarm); }
+  .grade .meta { font-size: 13px; color: var(--ink2); line-height: 1.45; }
+  .grade .meta b { color: var(--ink); font-weight: 600; }
+
+  .check { padding: 13px 0; border-bottom: 1px solid var(--hairline); }
+  .check:last-child { border-bottom: 0; }
+  .check .top { display: flex; align-items: center; gap: 8px; }
+  .check .t { font-size: 13.5px; font-weight: 500; flex: 1; }
+  .check .cons { font-size: 13px; color: var(--ink2); margin-top: 6px; line-height: 1.45; }
+  .check .meth { font-family: var(--mono); font-size: 12px; color: var(--ink3); margin-top: 6px; line-height: 1.5; }
+
+  .tabbar { flex: 0 0 auto; height: 62px; border-top: 1px solid var(--hairline); background: var(--raised);
+    display: flex; padding-bottom: 8px; }
+  .tabbar div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink3); }
+  .tabbar div.on { color: var(--focus); }
+  .tabbar .ic { width: 17px; height: 17px; display: block; }
+  .tabbar svg { width: 17px; height: 17px; stroke: currentColor; fill: none;
+    stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .statusbar .right svg { width: 15px; height: 11px; stroke: currentColor; fill: none; stroke-width: 1.4; }
+
+  .banner { border-radius: 10px; padding: 11px 13px; font-size: 13px; line-height: 1.45;
+    display: flex; gap: 9px; align-items: flex-start; }
+  .banner.ok { background: rgba(74,222,128,.07); border: 1px solid rgba(74,222,128,.25); color: #A7F3C0; }
+  .banner.warn { background: rgba(251,191,36,.07); border: 1px solid rgba(251,191,36,.25); color: #FDE68A; }
+  .banner.bad { background: rgba(248,113,113,.07); border: 1px solid rgba(248,113,113,.25); color: #FCA5A5; }
+
+  .limits li { font-size: 13.5px; color: var(--ink2); line-height: 1.5; padding: 11px 0 11px 26px;
+    border-bottom: 1px solid var(--hairline); position: relative; list-style: none; }
+  .limits li:last-child { border-bottom: 0; }
+  .limits li::before { content: "×"; position: absolute; left: 4px; top: 11px; color: var(--alarm);
+    font-family: var(--mono); font-size: 13px; }
+  .limits li b { color: var(--ink); font-weight: 600; display: block; margin-bottom: 2px; }
+
+  .logday { font-family: var(--mono); font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--ink3); margin: 20px 0 4px; }
+  .logrow { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--hairline); align-items: baseline; }
+  .logrow .time { font-family: var(--mono); font-size: 12px; color: var(--ink3); flex: 0 0 42px; }
+  .logrow .host { font-family: var(--mono); font-size: 11.5px; flex: 1; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .logrow .verdict { font-family: var(--mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+  .logrow .verdict.blocked { color: var(--alarm); }
+  .logrow .verdict.tunneled { color: var(--focus); }
+  .logrow .verdict.allowed { color: var(--ink3); }
+
+  .fp { font-family: var(--mono); font-size: 12px; letter-spacing: .06em; color: var(--ink2);
+    background: var(--inset); border: 1px solid var(--hairline); border-radius: 8px; padding: 11px 12px; line-height: 1.6; }
+
+  .kv { display: flex; justify-content: space-between; padding: 11px 0; border-bottom: 1px solid var(--hairline); font-size: 13px; }
+  .kv:last-child { border-bottom: 0; }
+  .kv .k { color: var(--ink2); }
+  .kv .v { font-family: var(--mono); font-size: 12px; }
+
+  .ghost { width: 100%; height: 42px; border-radius: 10px; border: 1px solid var(--hairline);
+    background: transparent; color: var(--ink2); font-size: 13px; font-family: var(--sans); cursor: pointer; margin-top: 12px; }
+
+  .search { display: flex; align-items: center; gap: 8px; background: var(--inset);
+    border: 1px solid var(--hairline); border-radius: 9px; padding: 9px 11px; margin-top: 14px; }
+  .search span { font-family: var(--mono); font-size: 11px; color: var(--ink3); }
+
+  .posture { display: flex; gap: 8px; margin-top: 10px; }
+  .posture div { flex: 1; border: 1px solid var(--hairline); border-radius: 9px; padding: 10px 11px; }
+  .posture div.on { border-color: rgba(94,234,212,.45); background: rgba(94,234,212,.06); }
+  .posture .t { font-size: 13px; font-weight: 600; }
+  .posture .d { font-size: 11.5px; color: var(--ink3); margin-top: 4px; line-height: 1.4; }
+
+  footer { max-width: 1180px; width: 100%; color: var(--ink3); font-size: 12px;
+    font-family: var(--mono); line-height: 1.7; border-top: 1px solid var(--hairline); padding-top: 18px; }
+</style>
+</head>
+<body>
+
+<div class="masthead">
+  <h1>Umbra</h1>
+  <p>A local-only privacy tunnel for iPhone. No exit server, no account, no analytics. This page is a
+     static rendering of the real SwiftUI screens, built from the same design tokens the app uses —
+     it exists so the layout and wording can be judged before anything is compiled.</p>
+  <div class="rule"></div>
+  <div class="note">SIGNAL COLOUR IS STATE ONLY · EVERY STATE ALSO HAS WORDS · MONOSPACED NUMERALS · NO DECORATION</div>
+</div>
+
+<div class="rack">
+
+  <!-- HOME -->
+  <div class="bay">
+    <div class="label">Home — armed</div>
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="statusbar"><span>9:41</span><span class="right"><svg viewBox="0 0 18 12"><path d="M1 11v-2M5 11v-4M9 11V5M13 11V3M17 11V1"/></svg><svg viewBox="0 0 18 12"><path d="M1 4.5a12 12 0 0116 0M4 7.5a8 8 0 0110 0M7.5 10.5a3.5 3.5 0 013 0"/></svg><svg viewBox="0 0 26 12"><rect x="1" y="2" width="20" height="8" rx="2.5"/><rect x="3" y="4" width="14" height="4" rx="1" fill="currentColor" stroke="none"/><path d="M23 5v2"/></svg></span></div>
+      <div class="screen">
+        <div class="navtitle">Umbra</div>
+        <div class="navsub">LOCAL TUNNEL · NO EXIT SERVER</div>
+
+        <div class="hero">
+          <div class="state secure">Protected</div>
+          <div class="detail">All traffic is inside the tunnel and DNS is encrypted.</div>
+        </div>
+
+        <button class="primary on"><svg viewBox="0 0 24 24" style="width:13px;height:13px;fill:currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Disarm</button>
+
+        <div class="metrics">
+          <div class="metric"><div class="k">Up</div><div class="v">2:14:07</div></div>
+          <div class="metric"><div class="k">Flows</div><div class="v">38</div></div>
+          <div class="metric"><div class="k">Out</div><div class="v">14.2 <small>MB</small></div></div>
+          <div class="metric"><div class="k">In</div><div class="v">96.8 <small>MB</small></div></div>
+        </div>
+
+        <div class="sect"><span>Key health</span><span class="count">epoch 41</span></div>
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:baseline">
+            <span style="font-size:13px">Capture key</span>
+            <span class="pill secure"><span class="dot"></span>fresh</span>
+          </div>
+          <div class="meter"><i style="width:18%"></i></div>
+          <div style="font-family:var(--mono);font-size:10px;color:var(--ink3);margin-top:8px">
+            11.8 MB of 64 MB · rotates in 9 min
+          </div>
+        </div>
+
+        <div class="sect"><span>Last sweep</span></div>
+        <div class="card">
+          <div class="grade">
+            <div class="letter a">A</div>
+            <div class="meta"><b>100 / 100</b><br>14 checks, all measured. 4 minutes ago.</div>
+          </div>
+        </div>
+
+        <div class="sect"><span>Kill switch</span></div>
+        <div class="banner ok"><span style="font-family:var(--mono)">✓</span><span>Armed. If the tunnel drops, traffic is held rather than
+          released. On-demand restarts it.</span></div>
+      </div>
+      <div class="tabbar">
+        <div class="on"><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></span>Home</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M4 15h16"/></svg></span>Apps</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 9-8 9-8-9z"/></svg></span>Sweep</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg></span>Log</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- POLICY -->
+  <div class="bay">
+    <div class="label">Apps — per-app policy</div>
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="statusbar"><span>9:41</span><span class="right"><svg viewBox="0 0 18 12"><path d="M1 11v-2M5 11v-4M9 11V5M13 11V3M17 11V1"/></svg><svg viewBox="0 0 18 12"><path d="M1 4.5a12 12 0 0116 0M4 7.5a8 8 0 0110 0M7.5 10.5a3.5 3.5 0 013 0"/></svg><svg viewBox="0 0 26 12"><rect x="1" y="2" width="20" height="8" rx="2.5"/><rect x="3" y="4" width="14" height="4" rx="1" fill="currentColor" stroke="none"/><path d="M23 5v2"/></svg></span></div>
+      <div class="screen">
+        <div class="navtitle">Apps</div>
+        <div class="navsub">DEFAULT POSTURE APPLIES TO UNLISTED APPS</div>
+
+        <div class="sect"><span>Default posture</span></div>
+        <div class="posture">
+          <div class="on"><div class="t">Block new apps</div>
+            <div class="d">An app you have not classified cannot reach the network.</div></div>
+          <div><div class="t">Allow new apps</div>
+            <div class="d">Unclassified apps pass and are logged.</div></div>
+        </div>
+
+        <div class="search"><svg viewBox="0 0 24 24" style="width:13px;height:13px;stroke:var(--ink3);fill:none;stroke-width:2"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg><span>Filter by name or bundle id</span></div>
+
+        <div class="sect"><span>Classified</span><span class="count">6 of 41</span></div>
+
+        <div class="card" style="padding:2px 14px">
+          <div class="row">
+            <div class="grow"><div class="name">Signal</div><div class="sub">org.whispersystems.signal</div></div>
+            <div class="seg"><span class="on tunnel">Tunnel</span><span>Allow</span><span>Block</span></div>
+          </div>
+          <div class="row">
+            <div class="grow"><div class="name">Safari</div><div class="sub">com.apple.mobilesafari</div></div>
+            <div class="seg"><span class="on tunnel">Tunnel</span><span>Allow</span><span>Block</span></div>
+          </div>
+          <div class="row">
+            <div class="grow"><div class="name">Weather</div><div class="sub">com.apple.weather</div></div>
+            <div class="seg"><span>Allow</span><span class="on">Tunnel</span><span>Block</span></div>
+          </div>
+          <div class="row">
+            <div class="grow"><div class="name">Facebook</div><div class="sub">com.facebook.Facebook</div></div>
+            <div class="seg"><span>Allow</span><span>Block</span><span class="on block">Block</span></div>
+          </div>
+          <div class="row">
+            <div class="grow"><div class="name">Maps</div><div class="sub">com.apple.Maps</div></div>
+            <div class="seg"><span class="on">Allow</span><span>Tunnel</span><span>Block</span></div>
+          </div>
+        </div>
+
+        <div class="sect"><span>Unclassified</span><span class="count">35 blocked</span></div>
+        <div class="card" style="padding:2px 14px">
+          <div class="row">
+            <div class="grow"><div class="name">Temu</div><div class="sub">com.temu.consumer</div></div>
+            <div class="seg"><span>Allow</span><span>Tunnel</span><span class="on block">Block</span></div>
+          </div>
+          <div class="row">
+            <div class="grow"><div class="name">Duolingo</div><div class="sub">com.duolingo.Duolingo</div></div>
+            <div class="seg"><span>Allow</span><span>Tunnel</span><span class="on block">Block</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="tabbar">
+        <div><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></span>Home</div>
+        <div class="on"><span class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M4 15h16"/></svg></span>Apps</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 9-8 9-8-9z"/></svg></span>Sweep</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg></span>Log</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SWEEP -->
+  <div class="bay">
+    <div class="label">Sweep — with a real failure</div>
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="statusbar"><span>9:41</span><span class="right"><svg viewBox="0 0 18 12"><path d="M1 11v-2M5 11v-4M9 11V5M13 11V3M17 11V1"/></svg><svg viewBox="0 0 18 12"><path d="M1 4.5a12 12 0 0116 0M4 7.5a8 8 0 0110 0M7.5 10.5a3.5 3.5 0 013 0"/></svg><svg viewBox="0 0 26 12"><rect x="1" y="2" width="20" height="8" rx="2.5"/><rect x="3" y="4" width="14" height="4" rx="1" fill="currentColor" stroke="none"/><path d="M23 5v2"/></svg></span></div>
+      <div class="screen">
+        <div class="navtitle">Sweep</div>
+        <div class="navsub">14 CHECKS · ON DEMAND ONLY</div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="grade">
+            <div class="letter c">C</div>
+            <div class="meta"><b>78 / 100</b><br>Real gaps. Fix the failures before trusting this network.</div>
+          </div>
+        </div>
+
+        <div class="banner bad" style="margin-top:10px"><span style="font-family:var(--mono)">✕</span><span><b>1 failure</b> — DNS is answered
+          outside the tunnel. Your network can see every domain you visit.</span></div>
+
+        <div class="sect"><span>Failures</span><span class="count">1</span></div>
+        <div class="card" style="padding:2px 14px">
+          <div class="check">
+            <div class="top"><span class="t">DNS is answered inside the tunnel</span>
+              <span class="pill alarm"><span class="dot"></span>fail</span>
+              <span class="pill muted">measured</span></div>
+            <div class="cons">DNS outside the tunnel tells your network every domain you visit, even over HTTPS.</div>
+            <div class="meth">Resolved canary.umbra.invalid → 1.1.1.1, expected 198.18.0.1</div>
+          </div>
+        </div>
+
+        <div class="sect"><span>Warnings</span><span class="count">1</span></div>
+        <div class="card" style="padding:2px 14px">
+          <div class="check">
+            <div class="top"><span class="t">Private Wi-Fi address is on</span>
+              <span class="pill caution"><span class="dot"></span>warn</span>
+              <span class="pill muted">inferred</span></div>
+            <div class="cons">A fixed hardware address lets a network follow you between visits.</div>
+            <div class="meth">Read current network's private-address setting</div>
+          </div>
+        </div>
+
+        <div class="sect"><span>Passing</span><span class="count">11</span></div>
+        <div class="card" style="padding:2px 14px">
+          <div class="check">
+            <div class="top"><span class="t">Tunnel is carrying traffic</span>
+              <span class="pill secure"><span class="dot"></span>pass</span>
+              <span class="pill muted">measured</span></div>
+            <div class="meth">Provider status active, 38 flows, counters advancing</div>
+          </div>
+          <div class="check">
+            <div class="top"><span class="t">Default route is claimed</span>
+              <span class="pill secure"><span class="dot"></span>pass</span>
+              <span class="pill muted">measured</span></div>
+            <div class="meth">IPv4 and IPv6 defaults are both claimed by the tunnel</div>
+          </div>
+          <div class="check">
+            <div class="top"><span class="t">Kill switch is armed</span>
+              <span class="pill secure"><span class="dot"></span>pass</span>
+              <span class="pill muted">inferred</span></div>
+            <div class="meth">includeAllNetworks true, on-demand rule present</div>
+          </div>
+        </div>
+
+        <div class="sect"><span>Not run</span><span class="count">1</span></div>
+        <div class="card" style="padding:2px 14px">
+          <div class="check">
+            <div class="top"><span class="t">Clock is not obviously wrong</span>
+              <span class="pill muted"><span class="dot"></span>skipped</span>
+              <span class="pill muted">not run</span></div>
+            <div class="cons">A wrong clock breaks certificate validation and key expiry.</div>
+            <div class="meth">No signed log entry newer than 24h to compare against</div>
+          </div>
+        </div>
+
+        <button class="ghost">Run sweep again</button>
+      </div>
+      <div class="tabbar">
+        <div><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></span>Home</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M4 15h16"/></svg></span>Apps</div>
+        <div class="on"><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 9-8 9-8-9z"/></svg></span>Sweep</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg></span>Log</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOG -->
+  <div class="bay">
+    <div class="label">Log — sealed, chain-verified</div>
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="statusbar"><span>9:41</span><span class="right"><svg viewBox="0 0 18 12"><path d="M1 11v-2M5 11v-4M9 11V5M13 11V3M17 11V1"/></svg><svg viewBox="0 0 18 12"><path d="M1 4.5a12 12 0 0116 0M4 7.5a8 8 0 0110 0M7.5 10.5a3.5 3.5 0 013 0"/></svg><svg viewBox="0 0 26 12"><rect x="1" y="2" width="20" height="8" rx="2.5"/><rect x="3" y="4" width="14" height="4" rx="1" fill="currentColor" stroke="none"/><path d="M23 5v2"/></svg></span></div>
+      <div class="screen">
+        <div class="navtitle">Log</div>
+        <div class="navsub">SEALED · 7 DAY RETENTION · HOSTS ONLY, NO URLS</div>
+
+        <div class="banner ok" style="margin-top:16px"><span style="font-family:var(--mono)">✓</span><span>Chain intact across 1,284 entries.
+          Nothing removed or reordered.</span></div>
+
+        <div class="logday">Today</div>
+        <div class="logrow"><span class="time">09:41</span><span class="host">api.signal.org</span>
+          <span class="verdict tunneled">tunnel</span></div>
+        <div class="logrow"><span class="time">09:41</span><span class="host">gateway.icloud.com</span>
+          <span class="verdict allowed">allow</span></div>
+        <div class="logrow"><span class="time">09:40</span><span class="host">graph.facebook.com</span>
+          <span class="verdict blocked">block</span></div>
+        <div class="logrow"><span class="time">09:38</span><span class="host">weather-data.apple.com</span>
+          <span class="verdict tunneled">tunnel</span></div>
+        <div class="logrow"><span class="time">09:37</span><span class="host">cdn.jsdelivr.net</span>
+          <span class="verdict tunneled">tunnel</span></div>
+        <div class="logrow"><span class="time">09:35</span><span class="host">app-measurement.com</span>
+          <span class="verdict blocked">block</span></div>
+        <div class="logrow"><span class="time">09:31</span><span class="host">maps.apple.com</span>
+          <span class="verdict allowed">allow</span></div>
+
+        <div class="logday">Yesterday</div>
+        <div class="logrow"><span class="time">23:58</span><span class="host">api.signal.org</span>
+          <span class="verdict tunneled">tunnel</span></div>
+        <div class="logrow"><span class="time">23:44</span><span class="host">news.ycombinator.com</span>
+          <span class="verdict tunneled">tunnel</span></div>
+        <div class="logrow"><span class="time">23:12</span><span class="host">firebaselogging-pa.googleapis.com</span>
+          <span class="verdict blocked">block</span></div>
+        <div class="logrow"><span class="time">22:50</span><span class="host">ocsp.apple.com</span>
+          <span class="verdict allowed">allow</span></div>
+      </div>
+      <div class="tabbar">
+        <div><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></span>Home</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M4 15h16"/></svg></span>Apps</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 9-8 9-8-9z"/></svg></span>Sweep</div>
+        <div class="on"><span class="ic"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg></span>Log</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- KEYS -->
+  <div class="bay">
+    <div class="label">Keys</div>
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="statusbar"><span>9:41</span><span class="right"><svg viewBox="0 0 18 12"><path d="M1 11v-2M5 11v-4M9 11V5M13 11V3M17 11V1"/></svg><svg viewBox="0 0 18 12"><path d="M1 4.5a12 12 0 0116 0M4 7.5a8 8 0 0110 0M7.5 10.5a3.5 3.5 0 013 0"/></svg><svg viewBox="0 0 26 12"><rect x="1" y="2" width="20" height="8" rx="2.5"/><rect x="3" y="4" width="14" height="4" rx="1" fill="currentColor" stroke="none"/><path d="M23 5v2"/></svg></span></div>
+      <div class="screen">
+        <div class="navtitle">Keys</div>
+        <div class="navsub">ROOT SECRET IN SECURE ENCLAVE · NEVER EXPORTED</div>
+
+        <div class="sect"><span>Capture key</span></div>
+        <div class="card">
+          <div class="kv"><span class="k">Epoch</span><span class="v">41</span></div>
+          <div class="kv"><span class="k">Rotations</span><span class="v">40</span></div>
+          <div class="kv"><span class="k">Age</span><span class="v">6 min</span></div>
+          <div class="kv"><span class="k">Budget used</span><span class="v">18%</span></div>
+          <div class="meter"><i style="width:18%"></i></div>
+        </div>
+
+        <div class="sect"><span>Policy</span></div>
+        <div class="card">
+          <div class="kv"><span class="k">Rotate after</span><span class="v">64 MB</span></div>
+          <div class="kv"><span class="k">Rotate after</span><span class="v">15 min</span></div>
+          <div class="kv"><span class="k">AEAD</span><span class="v">ChaCha20-Poly1305</span></div>
+          <div class="kv"><span class="k">KDF</span><span class="v">HKDF-SHA256</span></div>
+        </div>
+
+        <div class="sect"><span>Root fingerprint</span></div>
+        <div class="fp">9f3c 71a2 b40e 8d55 1c6f e093</div>
+        <div style="font-size:11.5px;color:var(--ink3);margin-top:8px;line-height:1.5">
+          Compare this against a previous reading. If it changed without a reinstall, the root secret was
+          replaced and old log entries will no longer open.
+        </div>
+
+        <button class="ghost">Rotate now</button>
+      </div>
+      <div class="tabbar">
+        <div><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></span>Home</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M4 15h16"/></svg></span>Apps</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 9-8 9-8-9z"/></svg></span>Sweep</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg></span>Log</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ABOUT -->
+  <div class="bay">
+    <div class="label">About — the honest limits</div>
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="statusbar"><span>9:41</span><span class="right"><svg viewBox="0 0 18 12"><path d="M1 11v-2M5 11v-4M9 11V5M13 11V3M17 11V1"/></svg><svg viewBox="0 0 18 12"><path d="M1 4.5a12 12 0 0116 0M4 7.5a8 8 0 0110 0M7.5 10.5a3.5 3.5 0 013 0"/></svg><svg viewBox="0 0 26 12"><rect x="1" y="2" width="20" height="8" rx="2.5"/><rect x="3" y="4" width="14" height="4" rx="1" fill="currentColor" stroke="none"/><path d="M23 5v2"/></svg></span></div>
+      <div class="screen">
+        <div class="navtitle">What this can't do</div>
+        <div class="navsub">READ THIS BEFORE TRUSTING IT</div>
+
+        <div class="banner warn" style="margin-top:16px"><span style="font-family:var(--mono)">!</span><span>Umbra is a local tunnel.
+          It does not change your IP address. The far end still sees your carrier or Wi-Fi address.</span></div>
+
+        <ul class="limits" style="margin-top:14px">
+          <li><b>Change your IP</b>No exit server, so no new address. Location is unchanged.</li>
+          <li><b>Hide volume or timing from your carrier</b>The bytes still cross their network. They can
+            see how much and when, just not what.</li>
+          <li><b>Defeat a compromised OS</b>If iOS is owned, Umbra is owned. It runs inside Apple's sandbox.</li>
+          <li><b>Stop the far end identifying you</b>A logged-in account identifies you whatever the tunnel does.</li>
+          <li><b>Make you anonymous</b>Privacy and anonymity are different. This is privacy.</li>
+          <li><b>Survive a jailbreak with the passcode</b>The keychain is readable once unlocked.</li>
+          <li><b>Encrypt other apps' TLS</b>No MITM, no root CA. It moves and gates traffic; it does not
+            re-encrypt what is already end to end.</li>
+        </ul>
+
+        <div class="sect"><span>What it does do</span></div>
+        <div class="card" style="font-size:13px;color:var(--ink2);line-height:1.55">
+          Keeps DNS off the local network. Blocks apps you have not classified. Seals a record of what
+          connected where so a forensic copy of the phone holds ciphertext, not history. Holds traffic
+          instead of releasing it when the tunnel fails.
+        </div>
+      </div>
+      <div class="tabbar">
+        <div><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></span>Home</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M4 15h16"/></svg></span>Apps</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 9-8 9-8-9z"/></svg></span>Sweep</div>
+        <div><span class="ic"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg></span>Log</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  Umbra · local-only packet tunnel · iOS 17+ · no third-party dependencies<br>
+  Screens rendered from Tokens.swift · signal colour is state only · every state also carries words
+</footer>
+
+</body>
+</html>

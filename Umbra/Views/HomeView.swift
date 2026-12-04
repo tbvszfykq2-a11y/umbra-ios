@@ -1,0 +1,266 @@
+import SwiftUI
+import UmbraCore
+
+/// The hero. One state, one control, and the numbers that prove the state.
+struct HomeView: View {
+    @Environment(AppModel.self) private var model
+    @State private var showTransitions = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Tokens.Metric.sectionGap) {
+                stateBlock
+                primaryControl
+                if let sentence = model.blockingSentence {
+                    blockingBanner(sentence)
+                }
+                counters
+                keyHealth
+                sweep
+                if let fault = model.fault {
+                    faultBlock(fault)
+                }
+                transitionsBlock
+            }
+            .padding(.horizontal, Tokens.Metric.gutter)
+            .padding(.vertical, 24)
+        }
+        .background(Tokens.Ground.base)
+        .navigationTitle("Umbra")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                StatePill(state: model.state)
+            }
+        }
+    }
+
+    // MARK: - State
+
+    private var stateBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(model.state.headline)
+                .font(Tokens.Type.title)
+                .foregroundStyle(stateTint)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(model.state.detail)
+                .font(Tokens.Type.body)
+                .foregroundStyle(Tokens.Ink.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var stateTint: Color {
+        switch model.state {
+        case .active: return Tokens.Signal.secure
+        case .degraded, .starting, .interrupted, .stopping: return Tokens.Signal.caution
+        case .failed: return Tokens.Signal.alarm
+        case .idle, .unconfigured: return Tokens.Ink.primary
+        }
+    }
+
+    // MARK: - Control
+
+    private var primaryControl: some View {
+        Button {
+            Task { await model.performPrimaryAction() }
+        } label: {
+            HStack {
+                Text(model.primaryActionLabel)
+                    .font(Tokens.Type.heading)
+                Spacer()
+                if model.isBusy {
+                    ProgressView().tint(Tokens.Ink.inverse)
+                }
+            }
+            .foregroundStyle(Tokens.Ink.inverse)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(model.isArmed ? Tokens.Signal.secure : Tokens.Ink.primary)
+            .clipShape(RoundedRectangle(cornerRadius: Tokens.Metric.controlRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isBusy || model.state == .starting || model.state == .stopping)
+        .accessibilityLabel(model.primaryActionLabel)
+        .accessibilityHint(model.state.detail)
+    }
+
+    private func blockingBanner(_ sentence: String) -> some View {
+        HairlineCard(padding: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                Rectangle()
+                    .fill(Tokens.Signal.alarm)
+                    .frame(width: 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Traffic held")
+                        .font(Tokens.Type.monoStrong)
+                        .foregroundStyle(Tokens.Signal.alarm)
+                    Text(sentence)
+                        .font(Tokens.Type.caption)
+                        .foregroundStyle(Tokens.Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Counters
+
+    private var counters: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title: "Throughput", detail: "Counted on the tunnel interface since it came up.")
+            MetricRow(label: "In", value: ByteFormat.string(model.bytesIn))
+            MetricRow(label: "Out", value: ByteFormat.string(model.bytesOut))
+            MetricRow(
+                label: "Kill switch",
+                value: model.includeAllNetworks ? "armed" : "off",
+                detail: model.includeAllNetworks
+                    ? "includeAllNetworks is set: anything outside the tunnel is dropped."
+                    : "Without includeAllNetworks a tunnel drop leaks until on-demand restarts it.",
+                tint: model.includeAllNetworks ? Tokens.Signal.secure : Tokens.Signal.alarm
+            )
+            MetricRow(
+                label: "On-demand",
+                value: model.onDemand ? "on" : "off",
+                detail: "Recovery only. It restarts the tunnel; it does not block."
+            )
+        }
+    }
+
+    // MARK: - Keys
+
+    private var keyHealth: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Key material", detail: "Rotated on a byte and time budget, whichever comes first.")
+            if let health = model.keyHealth {
+                Meter(
+                    fraction: health.utilisation,
+                    tint: health.band == .due ? Tokens.Signal.alarm
+                        : health.band == .warm ? Tokens.Signal.caution
+                        : Tokens.Signal.secure,
+                    label: "epoch \(health.epoch) · \(Int(health.utilisation * 100))% of budget · \(health.band.label)"
+                )
+            } else {
+                Text("Key health unavailable — the extension is not answering.")
+                    .font(Tokens.Type.caption)
+                    .foregroundStyle(Tokens.Ink.tertiary)
+            }
+        }
+    }
+
+    // MARK: - Sweep
+
+    private var sweep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Last sweep", detail: "A sweep names the specific hole, or says it could not look.")
+            if let report = model.lastReport {
+                HStack(spacing: 10) {
+                    GradeChip(grade: report.grade)
+                    Text("\(report.score)/100")
+                        .font(Tokens.Type.numeric(15))
+                        .foregroundStyle(Tokens.Ink.secondary)
+                    Spacer()
+                }
+                Text(report.grade.summary)
+                    .font(Tokens.Type.caption)
+                    .foregroundStyle(Tokens.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("\(report.failures.count) failed · \(report.warnings.count) warned · \(report.results.count) checks")
+                    .font(Tokens.Type.mono)
+                    .foregroundStyle(Tokens.Ink.tertiary)
+            } else {
+                Text("No sweep has run on this device yet.")
+                    .font(Tokens.Type.caption)
+                    .foregroundStyle(Tokens.Ink.tertiary)
+            }
+        }
+    }
+
+    private func faultBlock(_ fault: String) -> some View {
+        HairlineCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Last error")
+                    .font(Tokens.Type.monoStrong)
+                    .foregroundStyle(Tokens.Signal.alarm)
+                Text(fault)
+                    .font(Tokens.Type.mono)
+                    .foregroundStyle(Tokens.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: - Transitions
+
+    private var transitionsBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(Tokens.Motion.reveal) { showTransitions.toggle() }
+            } label: {
+                HStack {
+                    SectionHeader(title: "Transitions", detail: "In memory only. The sealed log is the durable record.")
+                    Image(systemName: showTransitions ? "chevron.up" : "chevron.down")
+                        .font(Tokens.Type.caption)
+                        .foregroundStyle(Tokens.Ink.tertiary)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Transitions, \(model.transitions.count) recorded")
+            .accessibilityHint(showTransitions ? "Collapse" : "Expand")
+
+            if showTransitions {
+                if model.transitions.isEmpty {
+                    Text("Nothing recorded this session.")
+                        .font(Tokens.Type.caption)
+                        .foregroundStyle(Tokens.Ink.tertiary)
+                } else {
+                    ForEach(model.transitions.prefix(20)) { transition in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(TimeFormat.clock(transition.at))
+                                .font(Tokens.Type.mono)
+                                .foregroundStyle(Tokens.Ink.tertiary)
+                            Text(transition.state.headline)
+                                .font(Tokens.Type.mono)
+                                .foregroundStyle(Tokens.Ink.secondary)
+                            Spacer(minLength: 8)
+                            Text(transition.reason.rawValue)
+                                .font(Tokens.Type.mono)
+                                .foregroundStyle(Tokens.Ink.tertiary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Byte counts, decimal units, monospaced at the call site.
+enum ByteFormat {
+    static func string(_ bytes: UInt64) -> String {
+        let units = ["B", "kB", "MB", "GB", "TB"]
+        var value = Double(bytes)
+        var index = 0
+        while value >= 1000, index < units.count - 1 {
+            value /= 1000
+            index += 1
+        }
+        return index == 0
+            ? "\(bytes) B"
+            : String(format: "%.1f %@", value, units[index])
+    }
+}
+
+enum TimeFormat {
+    static func clock(_ date: Date) -> String {
+        date.formatted(.dateTime.hour().minute().second())
+    }
+
+    static func day(_ date: Date) -> String {
+        date.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+}

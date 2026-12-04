@@ -1,0 +1,21 @@
+name: Build IPA
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  ipa:
+    uses: Jeho974/ipa-build-template/.github/workflows/build-unsigned-ipa.yml@main
+    permissions:
+      contents: write        # REQUIRED: reusable workflow creates the Release
+    with:
+      kind: xcodegen
+      project_dir: .
+      app_name: Umbra
+      scheme: Umbra
+      bundle_id: com.umbra.app.umbra
+      configuration: Release

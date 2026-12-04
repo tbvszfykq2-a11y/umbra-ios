@@ -1,0 +1,7 @@
+.DS_Store
+UmbraCore/.build/
+UmbraCore/.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+build/
+DerivedData/
