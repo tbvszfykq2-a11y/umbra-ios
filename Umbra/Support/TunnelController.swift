@@ -282,12 +282,19 @@ final class SystemTunnelController: TunnelController {
     }
 
     private func loadManager() async throws -> NETunnelProviderManager? {
-        let managers = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[NETunnelProviderManager], Error>) in
+        // `NETunnelProviderManager` is not Sendable and `resume(returning:)`
+        // takes a sending value, so the array crosses the continuation in an
+        // unchecked box.
+        let box = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<ManagerBox, Error>) in
             NETunnelProviderManager.loadAllFromPreferences { managers, error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: managers ?? []) }
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: ManagerBox(managers ?? []))
+                }
             }
         }
-        return managers.first {
+        return box.managers.first {
             ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.providerBundleID
         }
     }
@@ -317,6 +324,14 @@ final class SystemTunnelController: TunnelController {
         @unknown default: return .idle
         }
     }
+}
+
+/// Carries `NETunnelProviderManager` values across a continuation.
+/// `NETunnelProviderManager` is not `Sendable`; the box is only read on the
+/// task that resumes the continuation.
+private final class ManagerBox: @unchecked Sendable {
+    let managers: [NETunnelProviderManager]
+    init(_ managers: [NETunnelProviderManager]) { self.managers = managers }
 }
 
 /// Deterministic stand-in used by previews and by the app when no profile can
