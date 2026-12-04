@@ -98,6 +98,19 @@ actor UserspaceStack {
 
     var flowCount: Int { flows.count }
 
+    /// Totals across live flows, for the app's counters. Summed on demand:
+    /// 512 flows is trivial, and a running total would have to be maintained
+    /// at every byte increment for no benefit.
+    var traffic: (bytesIn: UInt64, bytesOut: UInt64) {
+        var inbound: UInt64 = 0
+        var outbound: UInt64 = 0
+        for flow in flows.values {
+            inbound &+= flow.bytesIn
+            outbound &+= flow.bytesOut
+        }
+        return (inbound, outbound)
+    }
+
     func start() {
         guard !running else { return }
         running = true

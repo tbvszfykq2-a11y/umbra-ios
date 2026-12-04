@@ -325,6 +325,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         guard let schedule else { return .refused("not running") }
         let health = await schedule.health()
         let flows = await stack?.flowCount ?? 0
+        let traffic = await stack?.traffic
         let dnsCounters = await dns?.counters
         let degraded = await log?.isDegraded ?? false
         let attribution = await classifier?.attributionAvailable ?? false
@@ -337,7 +338,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             dnsFailed: dnsCounters?.failed ?? 0,
             logDegraded: degraded,
             attributionAvailable: attribution,
-            policyTampered: tampered
+            policyTampered: tampered,
+            bytesIn: traffic?.bytesIn ?? 0,
+            bytesOut: traffic?.bytesOut ?? 0
         )
         return ProviderReply(ok: true, payload: try? JSONEncoder().encode(status))
     }

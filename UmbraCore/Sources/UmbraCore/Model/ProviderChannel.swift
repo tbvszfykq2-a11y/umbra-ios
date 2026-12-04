@@ -94,6 +94,11 @@ public struct ProviderStatus: Codable, Sendable {
     public var logDegraded: Bool
     public var attributionAvailable: Bool
     public var policyTampered: Bool
+    /// Totals across live flows. The app cannot read these from
+    /// `NEVPNConnection` (it has no byte counters), so the extension reports
+    /// them here.
+    public var bytesIn: UInt64
+    public var bytesOut: UInt64
 
     public init(
         keyHealth: KeyHealthSnapshot,
@@ -102,7 +107,9 @@ public struct ProviderStatus: Codable, Sendable {
         dnsFailed: Int,
         logDegraded: Bool,
         attributionAvailable: Bool,
-        policyTampered: Bool
+        policyTampered: Bool,
+        bytesIn: UInt64 = 0,
+        bytesOut: UInt64 = 0
     ) {
         self.keyHealth = keyHealth
         self.flows = flows
@@ -111,5 +118,7 @@ public struct ProviderStatus: Codable, Sendable {
         self.logDegraded = logDegraded
         self.attributionAvailable = attributionAvailable
         self.policyTampered = policyTampered
+        self.bytesIn = bytesIn
+        self.bytesOut = bytesOut
     }
 }

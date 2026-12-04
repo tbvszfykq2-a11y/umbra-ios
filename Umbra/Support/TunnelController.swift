@@ -101,15 +101,10 @@ final class SystemTunnelController: TunnelController {
         // there is no window where traffic escapes.
         manager.protocolConfiguration?.includeAllNetworks = true
         try await save(manager)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            do {
-                try manager.connection.startVPNTunnel { error in
-                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-                }
-            } catch {
-                continuation.resume(throwing: error)
-            }
-        }
+        // `NEVPNConnection` has no completion-handler form: the throw reports
+        // a configuration/start failure, and status changes arrive through
+        // the manager's notification.
+        try manager.connection.startVPNTunnel()
     }
 
     func stop() async throws {
@@ -172,10 +167,16 @@ final class SystemTunnelController: TunnelController {
     func snapshot() async -> TunnelSnapshot {
         guard let manager = try? await requireManager() else { return .empty }
         let proto = manager.protocolConfiguration as? NETunnelProviderProtocol
+        // `NEVPNConnection` exposes no byte counters; the extension reports
+        // them in its status. A provider that is not running yields zeroes.
+        var status: ProviderStatus?
+        if let reply = try? await send(.snapshot), let payload = reply.payload {
+            status = try? JSONDecoder().decode(ProviderStatus.self, from: payload)
+        }
         return TunnelSnapshot(
             state: Self.state(from: manager.connection.status),
-            bytesIn: manager.connection.bytesIn,
-            bytesOut: manager.connection.bytesOut,
+            bytesIn: status?.bytesIn ?? 0,
+            bytesOut: status?.bytesOut ?? 0,
             installed: true,
             onDemand: manager.isOnDemandEnabled,
             includeAllNetworks: proto?.includeAllNetworks ?? false
@@ -363,7 +364,7 @@ final class MockTunnelController: TunnelController, @unchecked Sendable {
             let report = LeakScoring.report(results: results, startedAt: Date())
             return ProviderReply(ok: true, payload: try JSONEncoder().encode(report))
         case .rotateKey:
-            lock.lock(); epoch += 1; rotations += 1; lock.unlock()
+            lock.withLock { epoch += 1; rotations += 1 }
             return ProviderReply(ok: true, payload: try JSONEncoder().encode(healthNow()))
         case .sealLog:
             let encoder = JSONEncoder()
@@ -386,17 +387,18 @@ final class MockTunnelController: TunnelController, @unchecked Sendable {
     }
 
     func snapshot() async -> TunnelSnapshot {
-        lock.lock(); defer { lock.unlock() }
-        bytesIn += 41_233
-        bytesOut += 9_871
-        return TunnelSnapshot(
-            state: state,
-            bytesIn: bytesIn,
-            bytesOut: bytesOut,
-            installed: true,
-            onDemand: true,
-            includeAllNetworks: true
-        )
+        lock.withLock {
+            bytesIn += 41_233
+            bytesOut += 9_871
+            return TunnelSnapshot(
+                state: state,
+                bytesIn: bytesIn,
+                bytesOut: bytesOut,
+                installed: true,
+                onDemand: true,
+                includeAllNetworks: true
+            )
+        }
     }
 
     func sweep() async throws -> LeakReport {
@@ -411,7 +413,7 @@ final class MockTunnelController: TunnelController, @unchecked Sendable {
     func keyHealth() async -> KeyHealthSnapshot? { healthNow() }
 
     func rotateKey() async throws -> KeyHealthSnapshot {
-        lock.lock(); epoch += 1; rotations += 1; lock.unlock()
+        lock.withLock { epoch += 1; rotations += 1 }
         return healthNow()
     }
 
