@@ -129,20 +129,30 @@ beyond an atomic replace.
 The root secret is not a file. It is derived in each process from the enclave
 key, so `root.key` above is the keychain item, not a path.
 
-## Adding a remote exit
+## Remote exit
 
-The protocol is designed so this is additive:
+`remoteExit` is implemented as an additive mode, not a new protocol:
 
-- The record header already carries an epoch, so a handshake can negotiate one.
-- `RecordLayer` is direction-agnostic; a remote peer just becomes the other
-  end of the same seal/open calls.
-- The handshake would be hybrid X-Wing (ML-KEM-768 + X25519) via CryptoKit's
-  `HPKE`, which is available from iOS 26.
-- Nothing in the app layer changes: policy, log and sweep are all local.
+- The packet tunnel keeps its settings and read loop. In remote mode the
+  read loop hands each IP packet to an embedded `wireguard-go` device instead
+  of the local userspace stack; decrypted packets come back through the same
+  `writePackets` path.
+- `UmbraTunnel/WireGuardExit.swift` owns one device per active profile. The Go
+  side (`WireGuardGo/mobile/tunnel.go`) supplies a fake `tun.Device` and a UDP
+  `conn.Bind`; Noise IK, replay protection and rekeying are wireguard-go's,
+  not reimplemented.
+- Profiles live in `exits.json` in the App Group (public fields only). Client
+  private keys are keychain items keyed by profile UUID, in the same access
+  group as the root secret. No profile is compiled in.
+- Switching is a message to the running provider (`setExit`), which tears down
+  the old transport before installing the new one and drops packets throughout.
+  A missing handshake after 45 s, or one older than 180 s, marks the exit down
+  and the tunnel holds traffic rather than falling back to the carrier.
+- The threat model changes: the exit operator becomes a trusted party. That is
+  documented in `docs/THREAT-MODEL.md` § 3.I and is why the mode is optional.
 
-What changes is the threat model: a remote exit becomes a trusted party, and
-adversary B moves from "partly covered" to "covered". That is why it is
-optional rather than the default.
+See `docs/EXIT.md` for the server, the import payload and the verified packet
+path.
 
 ## Deliberate omissions
 

@@ -108,6 +108,34 @@ DNS, because the query is answered by the sink on the tunnel's own address, not
 by a socket the policy gates. Blocking the resolver would block every name
 lookup and therefore everything downstream of one.
 
+## The remote exit
+
+Mode selection happens before `setTunnelNetworkSettings`: the settings for
+`remoteExit` claim the same default routes but use a different tunnel address
+(from the profile, or `10.66.66.2/32`), a different MTU, and the exit's
+resolver instead of the local DNS sink. Claiming the routes before installing
+the transport means a failed switch holds packets instead of leaking them.
+
+`applyExit` is the only runtime transition. It stops the old transport (and,
+when leaving local mode, the userspace stack) before reading the new profile,
+tears down the stack, applies settings, then starts either the stack or the
+WireGuard device. From the first line until the new transport is installed the
+provider's read loop drops everything.
+
+The transport is `WireGuardGoMobileStart` from the gomobile framework, with a
+fake TUN fed by `readPackets` and a callback sink that feeds `writePackets`.
+`wireguard-go` owns the handshake, replay window and rekeying. The app-layer
+policy does not run in remote mode: the exit sees the flows, and per-app rules
+would require attribution the packet tunnel does not have.
+
+Failure is explicit, not a fallback:
+
+- no handshake after three 15 s probes → `down`; every packet is dropped;
+- handshake older than 180 s → same;
+- no profile selected → the tunnel comes up with no transport and drops;
+- `writePacket` throws (MTU or malformed) → the packet is dropped, never sent
+  in the clear.
+
 ## Fail-closed ordering
 
 The order of operations in `startTunnel` is load-bearing:
@@ -152,8 +180,13 @@ that leaks your reading list.
 ## Testing
 
 `UmbraCore` is testable on Linux with no simulator, which is why the crypto,
-scoring and models live there. 71 tests, including the RFC 8439 and RFC 5869
-vectors.
+scoring and models live there. 87 tests, including the RFC 8439 and RFC 5869
+vectors and the exit-profile model.
+
+The WireGuard shim has its own tests: two real `wireguard-go` devices exchange
+a handshake and an IP packet over loopback, and an env-gated integration test
+(`TestLiveExitICMP`) dials a real kernel WireGuard exit and waits for an ICMP
+reply through the tunnel.
 
 The extension sources also compile and run on Linux against small framework
 shims, which is how the DNS sink, the packet path and the probe set are
@@ -171,6 +204,9 @@ sweep, read the extension log.
 - No unit tests for the stack's TCP state machine; device testing only.
 - QUIC is carried as UDP and therefore not terminated — it passes through, so
   per-flow policy applies at the datagram level, not the stream level.
+- No IPv6 exit: `::/0` is claimed so it cannot leak, but the exit has no IPv6
+  address, so IPv6 is blackholed until NAT66 exists.
+- Exit profiles are add/switch/delete by paste only; no QR scanner yet.
 - `wifi.private` and `captive.bypass` are inferred, not measured: the extension
   cannot read the per-network Wi-Fi toggle, and the captive exception is a
   system behaviour. Both are reported as `warn`/`inferred` rather than `pass`.
