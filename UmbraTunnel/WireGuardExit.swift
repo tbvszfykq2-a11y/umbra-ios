@@ -8,7 +8,7 @@ import WireGuardGo
 /// The Go side owns Noise, replay protection and rekeying. This class owns the
 /// lifetime: one device per active profile, torn down before a switch, and a
 /// nil device means no packets can be written.
-final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSink {
+final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSinkProtocol {
     var onPacket: ((Data) -> Void)?
 
     private var tunnel: WireGuardGoMobileTunnel?
@@ -36,7 +36,12 @@ final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSink 
         }
 
         do {
-            let device = try WireGuardGoMobileStart(json, self)
+            var error: NSError?
+            guard let device = WireGuardGoMobileStart(json, self, &error) else {
+                throw ExitTransportError.badConfiguration(
+                    error?.localizedDescription ?? "the transport returned no device"
+                )
+            }
             lock.lock()
             tunnel = device
             profileID = profile.id
@@ -64,15 +69,14 @@ final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSink 
         let device = tunnel
         lock.unlock()
         guard let device else { return false }
-        do {
-            try device.writePacket(packet)
-            return true
-        } catch {
+        var error: NSError?
+        let ok = device.writePacket(packet, &error)
+        if !ok {
             lock.lock()
-            lastError = error.localizedDescription
+            lastError = error?.localizedDescription ?? "the transport rejected the packet"
             lock.unlock()
-            return false
         }
+        return ok
     }
 
     func status() -> ExitSnapshot {
@@ -110,7 +114,7 @@ final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSink 
 
     // MARK: - WireGuardGoPacketSink
 
-    func deliver(_ packet: Data?) {
+    @objc func deliver(_ packet: Data?) {
         guard let packet, !packet.isEmpty else { return }
         onPacket?(packet)
     }

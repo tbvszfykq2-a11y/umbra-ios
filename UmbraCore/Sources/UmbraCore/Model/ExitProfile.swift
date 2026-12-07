@@ -46,6 +46,9 @@ public struct ExitProfile: Codable, Sendable, Hashable, Identifiable {
     public var mtu: UInt16
     /// Resolver reachable through the exit. `nil` uses the bundled default.
     public var dns: String?
+    /// The address the exit assigned to this client, as CIDR. Optional so old
+    /// documents decode; when absent the app uses 10.66.66.2/32.
+    public var address: String?
 
     public init(
         id: UUID = UUID(),
@@ -55,7 +58,8 @@ public struct ExitProfile: Codable, Sendable, Hashable, Identifiable {
         allowedIPs: [String] = ["0.0.0.0/0", "::/0"],
         persistentKeepalive: UInt16 = 25,
         mtu: UInt16 = 1280,
-        dns: String? = nil
+        dns: String? = nil,
+        address: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -65,6 +69,7 @@ public struct ExitProfile: Codable, Sendable, Hashable, Identifiable {
         self.persistentKeepalive = persistentKeepalive
         self.mtu = mtu
         self.dns = dns
+        self.address = address
     }
 }
 
@@ -80,6 +85,7 @@ public struct ExitProfileImport: Codable, Sendable {
     public var persistentKeepalive: UInt16?
     public var mtu: UInt16?
     public var dns: String?
+    public var address: String?
 
     public init(
         id: UUID? = nil,
@@ -90,7 +96,8 @@ public struct ExitProfileImport: Codable, Sendable {
         allowedIPs: [String]? = nil,
         persistentKeepalive: UInt16? = nil,
         mtu: UInt16? = nil,
-        dns: String? = nil
+        dns: String? = nil,
+        address: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -101,6 +108,7 @@ public struct ExitProfileImport: Codable, Sendable {
         self.persistentKeepalive = persistentKeepalive
         self.mtu = mtu
         self.dns = dns
+        self.address = address
     }
 
     /// Splits the import into the public profile and the key that goes to the
@@ -116,7 +124,8 @@ public struct ExitProfileImport: Codable, Sendable {
             allowedIPs: allowedIPs ?? ["0.0.0.0/0", "::/0"],
             persistentKeepalive: persistentKeepalive ?? 25,
             mtu: mtu ?? 1280,
-            dns: dns
+            dns: dns,
+            address: address
         )
         try profile.validate()
         return (profile, key)
@@ -167,6 +176,7 @@ public enum ExitValidationError: Error, Equatable, CustomStringConvertible {
     case mtuOutOfRange
     case activeProfileMissing
     case duplicateProfile
+    case clientAddressMalformed(String)
 
     public var description: String {
         switch self {
@@ -179,6 +189,8 @@ public enum ExitValidationError: Error, Equatable, CustomStringConvertible {
         case .mtuOutOfRange: return "MTU must be between 1280 and 1420."
         case .activeProfileMissing: return "The selected exit no longer exists."
         case .duplicateProfile: return "Two exits share the same id."
+        case .clientAddressMalformed(let value):
+            return "The exit address is not an IPv4 CIDR: \(value)."
         }
     }
 }
@@ -208,6 +220,11 @@ public extension ExitProfile {
         guard !allowedIPs.isEmpty else { throw ExitValidationError.allowedIPsEmpty }
         for ip in allowedIPs where !Self.isCIDR(ip) {
             throw ExitValidationError.allowedIPMalformed(ip)
+        }
+        if let address {
+            guard Self.isCIDR(address), Self.isIPv4CIDR(address) else {
+                throw ExitValidationError.clientAddressMalformed(address)
+            }
         }
         if mtu < 1280 || mtu > 1420 { throw ExitValidationError.mtuOutOfRange }
     }
@@ -254,6 +271,13 @@ public extension ExitProfile {
             return (0...128).contains(prefix)
         }
         return false
+    }
+
+    static func isIPv4CIDR(_ value: String) -> Bool {
+        let parts = value.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        var address = in_addr()
+        return inet_pton(AF_INET, String(parts[0]), &address) == 1
     }
 }
 

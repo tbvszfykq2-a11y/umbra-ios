@@ -197,6 +197,7 @@ profile_json="$(PROFILE_ID="$CLIENT_ID" \
     PROFILE_ALLOWED_IPS="$ALLOWED_CSV" \
     PROFILE_KEEPALIVE="$KEEPALIVE" \
     PROFILE_MTU="$MTU" \
+    PROFILE_CLIENT_ADDRESS="$client_ip/32" \
     PROFILE_PRIVATE_KEY="$client_private" \
     python3 - <<'PY'
 import json
@@ -210,6 +211,7 @@ profile = {
     "allowedIPs": [p.strip() for p in os.environ["PROFILE_ALLOWED_IPS"].split(",")],
     "persistentKeepalive": int(os.environ["PROFILE_KEEPALIVE"]),
     "mtu": int(os.environ["PROFILE_MTU"]),
+    "address": os.environ["PROFILE_CLIENT_ADDRESS"],
 }
 print(json.dumps(profile, indent=2))
 print("---SEPARATOR---")

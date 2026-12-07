@@ -247,7 +247,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
     private func makeSettings(mode: TunnelMode, profile: ExitProfile?) -> NEPacketTunnelNetworkSettings {
         let remote = mode == .remoteExit
-        let address4 = remote ? TunnelConstants.exitClientIPv4 : TunnelConstants.tunnelIPv4
+        let interface = remote ? Self.ipv4Interface(profile?.address) : nil
+        let address4 = interface?.address ?? (remote ? TunnelConstants.exitClientIPv4 : TunnelConstants.tunnelIPv4)
+        let mask4 = interface?.mask ?? "255.255.255.255"
         let address6 = remote ? TunnelConstants.exitClientIPv6 : TunnelConstants.tunnelIPv6
         let remoteAddress = remote ? TunnelConstants.exitServerIPv4 : TunnelConstants.tunnelIPv4
         let mtu = remote ? Int(profile?.mtu ?? TunnelConstants.exitMTU) : Int(TunnelConstants.mtu)
@@ -258,7 +260,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         // A /32 and a /128: the tunnel address is a label, not a subnet.
         let ipv4 = NEIPv4Settings(
             addresses: [address4],
-            subnetMasks: ["255.255.255.255"]
+            subnetMasks: [mask4]
         )
         ipv4.includedRoutes = [NEIPv4Route.default()]
         settings.ipv4Settings = ipv4
@@ -281,6 +283,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         settings.dnsSettings = dnsSettings
 
         return settings
+    }
+
+    /// Turns the exit-assigned CIDR into the address and dotted mask NeIPv4
+    /// wants. Invalid values are rejected by ExitProfile.validate before this
+    /// runs; nil means the profile did not carry one.
+    private static func ipv4Interface(_ cidr: String?) -> (address: String, mask: String)? {
+        guard let cidr else { return nil }
+        let parts = cidr.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let prefix = UInt32(parts[1]), prefix <= 32,
+              parts[0].split(separator: ".").count == 4 else { return nil }
+        let value = prefix == 0 ? 0 : UInt32.max << (32 - prefix)
+        let mask = [24, 16, 8, 0].map { String((value >> UInt32($0)) & 0xff) }.joined(separator: ".")
+        return (String(parts[0]), mask)
     }
 
     private func setSettings(_ settings: NEPacketTunnelNetworkSettings) throws {

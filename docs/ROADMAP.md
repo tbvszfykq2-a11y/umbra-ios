@@ -24,7 +24,8 @@ done has a test or a recorded command in the docs.
 - `localOnly` and `remoteExit` modes, one active at a time.
 - WireGuard transport embedded via gomobile (`WireGuardGo/`), no hand-rolled
   crypto, no compiled-in profile.
-- Exit profiles in the App Group (public fields) plus keychain private keys.
+- Exit profiles in the App Group (public fields) plus keychain private keys,
+  including the exit-assigned client address so one exit serves many devices.
 - Add by paste, switch with confirmation, delete wipes the key.
 - Fail behavior: no handshake in 45 s or a stale handshake marks the exit down
   and the tunnel holds all traffic.
@@ -43,7 +44,6 @@ done has a test or a recorded command in the docs.
 
 ## M4 — Hardening (not started)
 
-- Per-profile client address so one exit can serve multiple devices.
 - IPv6 exit support (server address, NAT66, DNS).
 - Packet-size/PMTU probing instead of a fixed 1280 MTU.
 - Exit health surfaced as a notification when it goes down while backgrounded.

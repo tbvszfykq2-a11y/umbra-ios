@@ -8,9 +8,11 @@ final class ExitProfileTests: XCTestCase {
         endpoint: String = "exit.example.net:51820",
         key: String = Data(repeating: 7, count: 32).base64EncodedString(),
         allowedIPs: [String] = ["0.0.0.0/0", "::/0"],
-        mtu: UInt16 = 1280
+        mtu: UInt16 = 1280,
+        address: String? = nil
     ) -> ExitProfile {
-        ExitProfile(name: name, endpoint: endpoint, serverPubKey: key, allowedIPs: allowedIPs, mtu: mtu)
+        ExitProfile(name: name, endpoint: endpoint, serverPubKey: key,
+                    allowedIPs: allowedIPs, mtu: mtu, address: address)
     }
 
     func testValidProfilePasses() throws {
@@ -43,6 +45,37 @@ final class ExitProfileTests: XCTestCase {
         XCTAssertThrowsError(try profile(mtu: 1421).validate())
         XCTAssertNoThrow(try profile(mtu: 1280).validate())
         XCTAssertNoThrow(try profile(mtu: 1420).validate())
+    }
+
+    func testClientAddressIsOptionalAndMustBeIPv4() throws {
+        XCTAssertNoThrow(try profile().validate())
+        XCTAssertNoThrow(try profile(address: "10.66.66.3/32").validate())
+        XCTAssertThrowsError(try profile(address: "10.66.66.3").validate())
+        XCTAssertThrowsError(try profile(address: "fd00:66::3/128").validate())
+        XCTAssertThrowsError(try profile(address: "not-an-address/32").validate())
+    }
+
+    func testImportCarriesAddress() throws {
+        let json = """
+        {"name":"Exit","endpoint":"198.51.100.7:51820",
+         "serverPubKey":"\(Data(repeating: 3, count: 32).base64EncodedString())",
+         "privateKey":"\(Data(repeating: 9, count: 32).base64EncodedString())",
+         "address":"10.66.66.4/32"}
+        """
+        let payload = try JSONDecoder().decode(ExitProfileImport.self, from: Data(json.utf8))
+        let (stored, _) = try payload.split()
+        XCTAssertEqual(stored.address, "10.66.66.4/32")
+    }
+
+    func testOldDocumentWithoutAddressStillDecodes() throws {
+        let json = """
+        {"mode":"localOnly","profiles":[{"id":"\(UUID().uuidString)",
+         "name":"Old","endpoint":"198.51.100.7:51820",
+         "serverPubKey":"\(Data(repeating: 3, count: 32).base64EncodedString())",
+         "allowedIPs":["0.0.0.0/0"],"persistentKeepalive":25,"mtu":1280}]}
+        """
+        let doc = try JSONDecoder().decode(ExitDocument.self, from: Data(json.utf8))
+        XCTAssertNil(doc.profiles[0].address)
     }
 
     func testImportSplitsKeyFromProfile() throws {

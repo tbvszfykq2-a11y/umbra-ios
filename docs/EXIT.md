@@ -110,11 +110,10 @@ real wireguard-go devices, two fake TUNs, one handshake, one IP packet.
 
 ## Limits
 
-- **One client address per exit.** The app configures `10.66.66.2/32` for the
-  tunnel; `make exit-key` assigns that address to the first client. A second
-  device on the same exit gets `.3` and will be dropped by the server's
-  cryptokey routing until the app carries a per-profile address. Treat one
-  device per exit for now.
+- **Per-exit client address.** `make exit-key` puts the assigned address
+  (`10.66.66.N/32`) in the import payload, so one exit can serve several
+  devices. Profiles made before this field existed fall back to
+  `10.66.66.2/32`; re-import them if their peer was assigned another address.
 - **No IPv6 exit.** The client claims `::/0` so IPv6 cannot leak, but the
   example server has no IPv6 address; IPv6 is blackholed and apps fall back to
   IPv4 (Happy Eyeballs).
