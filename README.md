@@ -9,7 +9,7 @@ A fail-closed packet tunnel for iOS with two modes: **local only** (no exit, DNS
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 - For the exit transport: Go 1.24+ and `gomobile` (`go install golang.org/x/mobile/cmd/gomobile@latest`). CI builds the framework; a local Xcode build needs it generated first.
 
-The App Group is `$(UMBRA_APP_GROUP)`, set once in `project.yml` from `$(TeamIdentifierPrefix)group.com.umbra.app.umbra`. A re-signer that prefixes the group with the team ID changes the container; `TunnelConstants` tries the configured value, the prefix-stripped value, and the canonical id, in that order.
+The App Group is `$(UMBRA_APP_GROUP)`, set once in `project.yml` from `$(TeamIdentifierPrefix)group.com.umbra.app.umbra`. An unsigned build expands both prefixes to nothing, and a re-signer rewrites the entitlements with its own team prefix; the app therefore reads the exact grants from its embedded provisioning profile first, then the configured value, the prefix-stripped value and the canonical id.
 
 ## Build
 

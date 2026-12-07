@@ -74,16 +74,9 @@ public enum RootSecretStore {
     /// process runs. The Info.plist key is the fallback for the simulator,
     /// where there is no entitlement.
     public static var accessGroup: String {
-        // The Info.plist value is expanded at build time from
-        // `$(AppIdentifierPrefix)`, so it carries the team prefix without
-        // needing the macOS-only SecTask API (which the iOS SDK does not
-        // expose).
-        if let declared = Bundle.main.object(forInfoDictionaryKey: "UmbraKeychainAccessGroup") as? String,
-           !declared.isEmpty,
-           !declared.contains("$(") {
-            return declared
-        }
-        return groupSuffix
+        let declared = Bundle.main.object(forInfoDictionaryKey: "UmbraKeychainAccessGroup") as? String
+        return SigningInfo.keychainCandidates(configured: declared, suffix: groupSuffix).first
+            ?? groupSuffix
     }
 
     /// Returns the root secret, creating the enclave key on first use.

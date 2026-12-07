@@ -71,8 +71,11 @@ final class SystemTunnelController: TunnelController {
 
     static let providerBundleID = "com.umbra.app.umbra.tunnel"
     static var appGroupID: String {
-        (Bundle.main.object(forInfoDictionaryKey: "UmbraAppGroupIdentifier") as? String)
-            ?? "group.com.umbra.app.umbra"
+        let configured = Bundle.main.object(forInfoDictionaryKey: "UmbraAppGroupIdentifier") as? String
+        return SigningInfo.appGroupCandidates(
+            configured: configured,
+            canonical: "group.com.umbra.app.umbra"
+        ).first ?? "group.com.umbra.app.umbra"
     }
     static let configurationName = "Umbra"
 

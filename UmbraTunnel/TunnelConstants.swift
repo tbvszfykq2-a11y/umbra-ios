@@ -21,24 +21,19 @@ enum TunnelConstants {
     /// prefix, so `appGroupContainer` tries the configured value, then the
     /// same value with the prefix stripped, then the canonical id.
     static var appGroupID: String {
-        (Bundle.main.object(forInfoDictionaryKey: "UmbraAppGroupIdentifier") as? String)
-            ?? "group.com.umbra.app.umbra"
+        let configured = Bundle.main.object(forInfoDictionaryKey: "UmbraAppGroupIdentifier") as? String
+        return SigningInfo.appGroupCandidates(
+            configured: configured,
+            canonical: "group.com.umbra.app.umbra"
+        ).first ?? "group.com.umbra.app.umbra"
     }
 
     static var appGroupContainer: URL? {
-        var candidates = [appGroupID]
-        if let range = appGroupID.range(of: "group.") {
-            candidates.append(String(appGroupID[range.lowerBound...]))
-        }
-        candidates.append("group.com.umbra.app.umbra")
-        var seen = Set<String>()
-        for id in candidates where seen.insert(id).inserted {
-            if let url = FileManager.default
-                .containerURL(forSecurityApplicationGroupIdentifier: id) {
-                return url
-            }
-        }
-        return nil
+        let configured = Bundle.main.object(forInfoDictionaryKey: "UmbraAppGroupIdentifier") as? String
+        return SigningInfo.appGroupContainer(
+            configured: configured,
+            canonical: "group.com.umbra.app.umbra"
+        )
     }
 
     static let policyFileName = "policy.json"
