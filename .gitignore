@@ -5,3 +5,7 @@ UmbraCore/.swiftpm/
 *.xcworkspace/
 build/
 DerivedData/
+__pycache__/
+*.pyc
+# Built by WireGuardGo/Makefile or CI; never commit a binary framework.
+UmbraTunnel/Frameworks/

@@ -1,0 +1,10 @@
+[Interface]
+PrivateKey = {{CLIENT_PRIVATE_KEY}}
+Address = {{CLIENT_ADDRESS}}
+MTU = {{MTU}}
+
+[Peer]
+PublicKey = {{SERVER_PUBLIC_KEY}}
+Endpoint = {{ENDPOINT}}
+AllowedIPs = {{CLIENT_ALLOWED_IPS}}
+PersistentKeepalive = {{PERSISTENT_KEEPALIVE}}

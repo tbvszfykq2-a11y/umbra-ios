@@ -15,6 +15,14 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     CLANG_ENABLE_MODULES: YES
     GCC_TREAT_WARNINGS_AS_ERRORS: NO
+    # One source of truth for the App Group. A free-team re-signer may rewrite
+    # the entitlement with a team prefix; TunnelConstants resolves either form.
+    UMBRA_APP_GROUP: $(TeamIdentifierPrefix)group.com.umbra.app.umbra
+  configs:
+    Debug:
+      # Unknown flows are allowed in Debug so a missing attribution source does
+      # not brick the device. The policy file still wins when it is readable.
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) UMBRA_DEBUG_FAIL_OPEN
 
 packages:
   UmbraCore:
@@ -47,9 +55,13 @@ targets:
     platform: iOS
     sources:
       - path: UmbraTunnel
+        excludes:
+          - "Frameworks/**"
     dependencies:
       - package: UmbraCore
         product: UmbraCore
+      # Built by WireGuardGo/Makefile (or CI) before `xcodegen generate`.
+      - framework: UmbraTunnel/Frameworks/WireGuardGo.xcframework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.umbra.app.umbra.tunnel

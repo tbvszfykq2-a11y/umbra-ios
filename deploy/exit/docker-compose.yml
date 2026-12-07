@@ -1,0 +1,41 @@
+name: umbra-exit
+
+# The WireGuard server config (including the server private key) is generated
+# into ./config/server.conf by `make exit-key` and mounted read-only. This file
+# deliberately contains no keys, no secrets and no private-key environment.
+services:
+  wireguard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${EXIT_IMAGE:-umbra-exit-wireguard:0.1.0}
+    restart: unless-stopped
+    init: true
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      WG_CONFIG: /config/wg0.conf
+      HEALTH_PORT: "8080"
+    ports:
+      - "${EXIT_PORT:-51820}:51820/udp"
+    volumes:
+      - type: bind
+        source: ./config/server.conf
+        target: /config/wg0.conf
+        read_only: true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

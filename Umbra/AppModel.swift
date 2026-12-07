@@ -20,7 +20,7 @@ final class AppModel {
     private(set) var state: TunnelState = .unconfigured
     private(set) var transitions: [TunnelTransition] = []
     private(set) var rules: [AppRule] = []
-    var defaultPosture: DefaultPosture = .deny {
+    var defaultPosture: DefaultPosture = .allow {
         didSet { persistPolicy() }
     }
     private(set) var lastReport: LeakReport?
@@ -33,6 +33,9 @@ final class AppModel {
     private(set) var installed = false
     private(set) var onDemand = false
     private(set) var includeAllNetworks = false
+    private(set) var exitDocument: ExitDocument = .empty
+    private(set) var exitSnapshot = ExitSnapshot()
+    private(set) var isSwitchingExit = false
 
     /// Last thing that went wrong, in words. Cleared on the next success.
     private(set) var fault: String?
@@ -93,6 +96,7 @@ final class AppModel {
         _ = try? Keychain.rootSecret()
         await refresh()
         await loadPolicy()
+        loadExits()
         await refreshLog()
         pollTask?.cancel()
         pollTask = Task { [weak self] in
@@ -168,7 +172,11 @@ final class AppModel {
         installed = snapshot.installed
         onDemand = snapshot.onDemand
         includeAllNetworks = snapshot.includeAllNetworks
-        keyHealth = await controller.keyHealth()
+        keyHealth = nil
+        if let status = await controller.providerStatus() {
+            keyHealth = status.keyHealth
+            exitSnapshot = status.exit
+        }
         if fingerprint == nil { fingerprint = await controller.rootFingerprint() }
     }
 
@@ -206,6 +214,10 @@ final class AppModel {
         guard let url = policyURL, let data = try? Data(contentsOf: url),
               let file = try? JSONDecoder().decode(PolicyFile.self, from: data) else {
             if rules.isEmpty { rules = AppModel.seedRules }
+            // Persist the first-run posture. Without this the extension sees a
+            // missing file and falls back to deny-all, which on iOS means all
+            // TCP/UDP is dropped because no flow is attributable.
+            persistPolicy()
             return
         }
         defaultPosture = file.defaultPosture
@@ -217,6 +229,144 @@ final class AppModel {
         let file = PolicyFile(defaultPosture: defaultPosture, rules: rules)
         guard let data = try? JSONEncoder().encode(file) else { return }
         try? data.write(to: url, options: .atomic)
+    }
+
+    // MARK: - Exits
+
+    var exitMode: TunnelMode { exitDocument.mode }
+    var activeExit: ExitProfile? { exitDocument.activeProfile }
+
+    var exitHeadline: String {
+        switch exitSnapshot.state {
+        case .up: return "Exit up"
+        case .connecting: return "Exit connecting"
+        case .down: return "Exit down, traffic held"
+        case .unavailable: return "Exit unavailable"
+        case .off: return exitMode == .localOnly ? "Local only" : "Exit off"
+        }
+    }
+
+    private var exitContainerURL: URL? {
+        FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: SystemTunnelController.appGroupID
+        )
+    }
+
+    private func loadExits() {
+        guard let url = exitContainerURL else { return }
+        exitDocument = ExitDocumentStore(containerURL: url).load()
+    }
+
+    private func persistExits() throws {
+        guard let url = exitContainerURL else { throw ExitValidationError.nameEmpty }
+        try ExitDocumentStore(containerURL: url).save(exitDocument)
+    }
+
+    /// Persists, then asks the running provider to apply. The provider is the
+    /// only place a mode actually takes effect; persisting alone is for the
+    /// next start.
+    private func pushExitControl() async {
+        guard state.isUp || state == .starting || state == .interrupted else { return }
+        isSwitchingExit = true
+        fault = nil
+        defer { isSwitchingExit = false }
+        do {
+            let request = ExitControlRequest(mode: exitDocument.mode, profileID: exitDocument.activeProfileID)
+            let payload = try JSONEncoder().encode(request)
+            let reply = try await controller.send(.setExit, payload: payload)
+            if let data = reply.payload,
+               let snapshot = try? JSONDecoder().decode(ExitSnapshot.self, from: data) {
+                exitSnapshot = snapshot
+            }
+        } catch {
+            fault = String(describing: error)
+        }
+    }
+
+    func setExitMode(_ mode: TunnelMode) async {
+        exitDocument.mode = mode
+        if mode == .remoteExit, exitDocument.activeProfileID == nil {
+            exitDocument.activeProfileID = exitDocument.profiles.first?.id
+        }
+        do {
+            try persistExits()
+        } catch {
+            fault = String(describing: error)
+            return
+        }
+        await pushExitControl()
+    }
+
+    func setDefaultExit(_ id: UUID) async {
+        guard exitDocument.profiles.contains(where: { $0.id == id }) else { return }
+        exitDocument.activeProfileID = id
+        do {
+            try persistExits()
+        } catch {
+            fault = String(describing: error)
+            return
+        }
+        await pushExitControl()
+    }
+
+    func switchToExit(_ id: UUID) async {
+        guard exitDocument.profiles.contains(where: { $0.id == id }) else { return }
+        exitDocument.activeProfileID = id
+        exitDocument.mode = .remoteExit
+        do {
+            try persistExits()
+        } catch {
+            fault = String(describing: error)
+            return
+        }
+        await pushExitControl()
+    }
+
+    /// Returns a message on failure so the import sheet can show it in place.
+    func importExit(_ text: String) async -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8) else { return "The profile is not text." }
+        let payload: ExitProfileImport
+        do {
+            payload = try JSONDecoder().decode(ExitProfileImport.self, from: data)
+        } catch {
+            return "That is not an exit profile JSON: \(error.localizedDescription)"
+        }
+        do {
+            let (profile, key) = try payload.split()
+            guard !exitDocument.profiles.contains(where: { $0.id == profile.id }) else {
+                return "An exit with that id already exists."
+            }
+            try ExitKeychain.save(key, for: profile.id)
+            exitDocument.profiles.append(profile)
+            if exitDocument.activeProfileID == nil {
+                exitDocument.activeProfileID = profile.id
+            }
+            try persistExits()
+            if exitMode == .remoteExit {
+                await pushExitControl()
+            }
+            return nil
+        } catch {
+            return String(describing: error)
+        }
+    }
+
+    func deleteExit(_ id: UUID) async {
+        exitDocument.profiles.removeAll { $0.id == id }
+        ExitKeychain.delete(for: id)
+        if exitDocument.activeProfileID == id {
+            exitDocument.activeProfileID = exitDocument.profiles.first?.id
+        }
+        do {
+            try persistExits()
+        } catch {
+            fault = String(describing: error)
+            return
+        }
+        if exitMode == .remoteExit {
+            await pushExitControl()
+        }
     }
 
     // MARK: - Sweep

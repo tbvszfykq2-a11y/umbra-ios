@@ -18,10 +18,19 @@ struct PolicyDocument: Codable, Sendable, Equatable {
     static let denyAll = PolicyDocument(defaultPosture: .deny, rules: [])
 
     /// Resolves one bundle id. Unknown apps fall through to the posture.
+    ///
+    /// A packet tunnel cannot attribute flows on iOS (`NEFilterFlow` is a
+    /// different extension point), so "unknown" is the normal case, not an
+    /// edge case. `UMBRA_DEBUG_FAIL_OPEN` keeps a debug build usable while
+    /// attribution does not exist; release builds use the persisted posture,
+    /// which defaults to allow.
     func policy(for bundleID: String) -> AppPolicy {
         if let rule = rules.first(where: { $0.bundleID == bundleID }) {
             return rule.policy
         }
+        #if UMBRA_DEBUG_FAIL_OPEN
+        if bundleID == "unknown" { return .allow }
+        #endif
         switch defaultPosture {
         case .deny: return .block
         case .allow: return .allow

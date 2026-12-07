@@ -15,7 +15,31 @@ enum TunnelConstants {
     /// § "App Group" fixes the layout: the app writes policy, the extension
     /// reads it; the extension writes the log, the app reads it. One writer
     /// per file.
-    static let appGroupID = "group.com.umbra.app.umbra"
+    ///
+    /// The value comes from the build setting `UMBRA_APP_GROUP`, not from a
+    /// literal. A free-team re-signer may rewrite the entitlement with a team
+    /// prefix, so `appGroupContainer` tries the configured value, then the
+    /// same value with the prefix stripped, then the canonical id.
+    static var appGroupID: String {
+        (Bundle.main.object(forInfoDictionaryKey: "UmbraAppGroupIdentifier") as? String)
+            ?? "group.com.umbra.app.umbra"
+    }
+
+    static var appGroupContainer: URL? {
+        var candidates = [appGroupID]
+        if let range = appGroupID.range(of: "group.") {
+            candidates.append(String(appGroupID[range.lowerBound...]))
+        }
+        candidates.append("group.com.umbra.app.umbra")
+        var seen = Set<String>()
+        for id in candidates where seen.insert(id).inserted {
+            if let url = FileManager.default
+                .containerURL(forSecurityApplicationGroupIdentifier: id) {
+                return url
+            }
+        }
+        return nil
+    }
 
     static let policyFileName = "policy.json"
     static let sealedPolicyFileName = "policy.sealed"
@@ -35,6 +59,19 @@ enum TunnelConstants {
     /// is routed to a peer, because there is no peer.
     static let tunnelIPv4 = "10.7.0.2"
     static let tunnelIPv6 = "fd00:7::2"
+
+    /// Inner addresses used while a remote exit is active. They must match the
+    /// exit's `AllowedIPs` for the client peer in `deploy/exit`.
+    static let exitClientIPv4 = "10.66.66.2"
+    static let exitClientIPv6 = "fd00:66::2"
+    static let exitServerIPv4 = "10.66.66.1"
+    static let exitDNSServer = "10.66.66.1"
+    static let exitMTU: UInt16 = 1280
+
+    /// How often the extension checks the WireGuard handshake, and how stale it
+    /// may be before the exit is considered down.
+    static let exitProbeInterval: TimeInterval = 15
+    static let exitHandshakeMaxAge: Int = 180
 
     /// 1400 leaves room for the outer IPv6 + UDP/TCP headers on a 1500-byte
     /// path without relying on PMTUD, which is unreliable on mobile.

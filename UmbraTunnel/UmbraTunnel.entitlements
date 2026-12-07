@@ -8,7 +8,7 @@
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.umbra.app.umbra</string>
+		<string>$(UMBRA_APP_GROUP)</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>

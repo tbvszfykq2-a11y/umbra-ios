@@ -18,7 +18,7 @@ protocol TunnelController: Sendable {
     func snapshot() async -> TunnelSnapshot
     func sweep() async throws -> LeakReport
     func log() async -> AuditLogSnapshot
-    func keyHealth() async -> KeyHealthSnapshot?
+    func providerStatus() async -> ProviderStatus?
     func rotateKey() async throws -> KeyHealthSnapshot
     func rootFingerprint() async -> String?
 }
@@ -70,7 +70,10 @@ enum TunnelControllerError: Error, CustomStringConvertible {
 final class SystemTunnelController: TunnelController {
 
     static let providerBundleID = "com.umbra.app.umbra.tunnel"
-    static let appGroupID = "group.com.umbra.app.umbra"
+    static var appGroupID: String {
+        (Bundle.main.object(forInfoDictionaryKey: "UmbraAppGroupIdentifier") as? String)
+            ?? "group.com.umbra.app.umbra"
+    }
     static let configurationName = "Umbra"
 
     // MARK: - Profile
@@ -247,13 +250,13 @@ final class SystemTunnelController: TunnelController {
         return AuditLogSnapshot(entries: entries, status: .intact(count: entries.count))
     }
 
-    func keyHealth() async -> KeyHealthSnapshot? {
+    func providerStatus() async -> ProviderStatus? {
         guard let reply = try? await send(.snapshot),
               let payload = reply.payload,
               let status = try? JSONDecoder().decode(ProviderStatus.self, from: payload) else {
             return nil
         }
-        return status.keyHealth
+        return status
     }
 
     func rotateKey() async throws -> KeyHealthSnapshot {
@@ -398,6 +401,8 @@ final class MockTunnelController: TunnelController, @unchecked Sendable {
             return ProviderReply(ok: true, payload: try JSONEncoder().encode(status))
         case .setPolicy:
             return .accepted
+        case .setExit:
+            return .accepted
         }
     }
 
@@ -425,7 +430,18 @@ final class MockTunnelController: TunnelController, @unchecked Sendable {
         AuditLogSnapshot(entries: MockTunnelController.sampleEntries, status: .intact(count: MockTunnelController.sampleEntries.count))
     }
 
-    func keyHealth() async -> KeyHealthSnapshot? { healthNow() }
+    func providerStatus() async -> ProviderStatus? {
+        ProviderStatus(
+            keyHealth: healthNow(),
+            flows: 12,
+            dnsAnswered: 340,
+            dnsFailed: 1,
+            logDegraded: false,
+            attributionAvailable: true,
+            policyTampered: false,
+            exit: ExitSnapshot(mode: .remoteExit, state: .up, profileName: "Demo exit", handshakeAge: 12)
+        )
+    }
 
     func rotateKey() async throws -> KeyHealthSnapshot {
         lock.withLock { epoch += 1; rotations += 1 }

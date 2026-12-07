@@ -15,6 +15,7 @@ struct HomeView: View {
                     blockingBanner(sentence)
                 }
                 counters
+                exitBlock
                 keyHealth
                 sweep
                 if let fault = model.fault {
@@ -128,6 +129,49 @@ struct HomeView: View {
                 value: model.onDemand ? "on" : "off",
                 detail: "Recovery only. It restarts the tunnel; it does not block."
             )
+        }
+    }
+
+    // MARK: - Exit
+
+    private var exitBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(
+                title: "Exit",
+                detail: "Local only, or a WireGuard exit you choose. One at a time."
+            )
+            NavigationLink {
+                ExitView()
+            } label: {
+                HairlineCard(padding: 14) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(model.exitHeadline)
+                                .font(Tokens.Typography.heading)
+                                .foregroundStyle(exitTint)
+                            Text(model.exitMode == .localOnly
+                                 ? "No exit. DNS and the kill switch do the work."
+                                 : (model.activeExit?.name ?? "No exit selected"))
+                                .font(Tokens.Typography.caption)
+                                .foregroundStyle(Tokens.Ink.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(Tokens.Ink.tertiary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var exitTint: Color {
+        switch model.exitSnapshot.state {
+        case .up: return Tokens.Signal.secure
+        case .down, .unavailable: return Tokens.Signal.alarm
+        case .connecting: return Tokens.Signal.caution
+        case .off: return model.exitMode == .localOnly ? Tokens.Ink.primary : Tokens.Signal.caution
         }
     }
 

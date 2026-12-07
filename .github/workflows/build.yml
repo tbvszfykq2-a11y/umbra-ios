@@ -1,4 +1,4 @@
-name: Build IPA
+name: Build Unsigned IPA
 
 on:
   workflow_dispatch: {}
@@ -7,16 +7,106 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOMOBILE_VERSION: v0.0.0-20260120165949-40bd9ace6ce4
+  APP_NAME: Umbra
+
 jobs:
-  ipa:
-    uses: Jeho974/ipa-build-template/.github/workflows/build-unsigned-ipa.yml@main
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
     permissions:
-      contents: write        # REQUIRED: reusable workflow creates the Release
-    with:
-      kind: xcodegen
-      project_dir: .
-      app_name: Umbra
-      scheme: Umbra
-      bundle_id: com.umbra.app.umbra
-      configuration: Release
-      runner: macos-15-intel
+      contents: write        # required to create the release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: WireGuardGo/go.mod
+          cache-dependency-path: WireGuardGo/go.sum
+
+      - name: Install gomobile
+        run: |
+          set -euo pipefail
+          go install "golang.org/x/mobile/cmd/gomobile@${GOMOBILE_VERSION}"
+          go install "golang.org/x/mobile/cmd/gobind@${GOMOBILE_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build WireGuardGo XCFramework
+        run: make -C WireGuardGo ios
+
+      - name: Install XcodeGen
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Archive (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild -project Umbra.xcodeproj -scheme Umbra -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Umbra.xcarchive" archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee "$RUNNER_TEMP/xcodebuild-archive.log"
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          set -euo pipefail
+          APP=$(find "$RUNNER_TEMP/Umbra.xcarchive/Products/Applications" \
+            -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$APP"
+          test -d "$APP"
+
+          # Strip any residual signature/provisioning so the IPA is unsigned.
+          find "$APP" -type d -name _CodeSignature -prune -exec rm -rf {} +
+          find "$APP" -type f -name embedded.mobileprovision -delete
+
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
+          SHORT=$(git rev-parse --short HEAD)
+          NAME="${APP_NAME}-${VERSION}-${SHORT}.ipa"
+          TAG="ipa-$(date -u +%Y%m%d-%H%M)-${SHORT}"
+
+          mkdir -p "$RUNNER_TEMP/pkg/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/pkg/Payload/"
+          (cd "$RUNNER_TEMP/pkg" && zip -qry "$RUNNER_TEMP/$NAME" Payload)
+          ls -lh "$RUNNER_TEMP/$NAME"
+
+          {
+            echo "APP=$APP"
+            echo "IPA=$RUNNER_TEMP/$NAME"
+            echo "NAME=$NAME"
+            echo "TAG=$TAG"
+            echo "VERSION=$VERSION"
+          } >> "$GITHUB_ENV"
+          {
+            echo "name=$NAME"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.IPA }}
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$IPA" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --latest \
+            --title "${APP_NAME} ${VERSION} (unsigned, ${TAG})" \
+            --notes "Unsigned IPA built from ${GITHUB_SHA}. Re-sign on device with SideStore, LiveContainer, or FlareStore."
+          echo "### IPA: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${NAME}" >> "$GITHUB_STEP_SUMMARY"

@@ -19,6 +19,8 @@ public enum ProviderMessage: String, Codable, Sendable {
     case rotateKey
     /// Open the sealed audit log and return the entries in the clear.
     case sealLog
+    /// Apply a mode/profile change. Payload is `ExitControlRequest`.
+    case setExit
 }
 
 public struct ProviderReply: Codable, Sendable {
@@ -99,6 +101,8 @@ public struct ProviderStatus: Codable, Sendable {
     /// them here.
     public var bytesIn: UInt64
     public var bytesOut: UInt64
+    /// Which mode is live and how the exit is doing.
+    public var exit: ExitSnapshot
 
     public init(
         keyHealth: KeyHealthSnapshot,
@@ -109,7 +113,8 @@ public struct ProviderStatus: Codable, Sendable {
         attributionAvailable: Bool,
         policyTampered: Bool,
         bytesIn: UInt64 = 0,
-        bytesOut: UInt64 = 0
+        bytesOut: UInt64 = 0,
+        exit: ExitSnapshot = ExitSnapshot()
     ) {
         self.keyHealth = keyHealth
         self.flows = flows
@@ -120,5 +125,6 @@ public struct ProviderStatus: Codable, Sendable {
         self.policyTampered = policyTampered
         self.bytesIn = bytesIn
         self.bytesOut = bytesOut
+        self.exit = exit
     }
 }
