@@ -69,14 +69,15 @@ final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSinkP
         let device = tunnel
         lock.unlock()
         guard let device else { return false }
-        var error: NSError?
-        let ok = device.writePacket(packet, &error)
-        if !ok {
+        do {
+            try device.writePacket(packet)
+            return true
+        } catch {
             lock.lock()
-            lastError = error?.localizedDescription ?? "the transport rejected the packet"
+            lastError = error.localizedDescription
             lock.unlock()
+            return false
         }
-        return ok
     }
 
     func status() -> ExitSnapshot {
