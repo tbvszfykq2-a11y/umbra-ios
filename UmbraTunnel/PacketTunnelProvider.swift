@@ -58,6 +58,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private var readLoopRunning = false
     private var started = false
 
+    /// Guards everything the packet path and the app channel both touch:
+    /// `mode`, `exit`, `exitSnapshot`, `switching`, `stack`, `started`.
+    /// The queue owns packet ordering; this lock owns shared state. Never call
+    /// out to a transport while holding it.
+    private let stateLock = NSLock()
+
     /// Packets produced by the stack, batched per run-loop turn so one busy
     /// flow does not cost one `writePackets` call per segment.
     private var outbound: [Data] = []
@@ -111,10 +117,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         _ = await store.load()
 
         let exitStore = ExitDocumentStore(containerURL: container)
-        self.exitStore = exitStore
+        stateLock.withLock { self.exitStore = exitStore }
         let document = exitStore.load()
-        self.exitDocument = document
-        self.mode = document.mode
+        stateLock.withLock {
+            self.exitDocument = document
+            self.mode = document.mode
+        }
 
         // The root secret is derived here, in this process, from the enclave
         // key the app created. It is never read from a file.
@@ -146,14 +154,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         //    the tunnel comes up and every off-device packet is dropped.
         if document.mode == .localOnly {
             await startStack()
-            exitSnapshot = ExitSnapshot(mode: .localOnly, state: .off)
+            stateLock.withLock {
+                mode = .localOnly
+                exitSnapshot = ExitSnapshot(mode: .localOnly, state: .off)
+            }
         } else {
-            startExit(profile: document.activeProfile)
+            let (transport, snapshot) = makeExit(profile: document.activeProfile)
+            stateLock.withLock {
+                mode = .remoteExit
+                exit = transport
+                exitSnapshot = snapshot
+            }
         }
 
         // 5. Read loop.
-        started = true
-        readLoopRunning = true
+        stateLock.withLock {
+            started = true
+            readLoopRunning = true
+        }
         await log.start()
         startExitProbe()
         readPackets()
@@ -177,20 +195,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 self?.recordFlow(key, verdict: verdict, bytesOut: out, bytesIn: inbound)
             }
         )
-        self.stack = stack
+        stateLock.withLock { self.stack = stack }
         await stack.start()
     }
 
-    /// Starts one WireGuard device. A failure leaves `exit` nil and the snapshot
-    /// down, which makes `handle` drop every packet.
-    private func startExit(profile: ExitProfile?) {
+    /// Builds one WireGuard device without touching shared state. The caller
+    /// commits the result under `stateLock`; a nil transport means the kill
+    /// switch (snapshot `.down`) rather than a partial start.
+    private func makeExit(profile: ExitProfile?) -> (ExitTransport?, ExitSnapshot) {
         guard let profile else {
-            exitSnapshot = ExitSnapshot(
+            return (nil, ExitSnapshot(
                 mode: .remoteExit,
                 state: .unavailable,
                 lastError: "No exit profile is selected."
-            )
-            return
+            ))
         }
         do {
             let key = try ExitKeychain.load(for: profile.id)
@@ -199,48 +217,48 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 self?.enqueue(packet)
             }
             try transport.start(profile: profile, privateKey: key)
-            exit = transport
-            exitSnapshot = ExitSnapshot(
+            return (transport, ExitSnapshot(
                 mode: .remoteExit,
                 state: .connecting,
                 profileID: profile.id,
                 profileName: profile.name
-            )
+            ))
         } catch {
-            exit = nil
-            exitSnapshot = ExitSnapshot(
+            return (nil, ExitSnapshot(
                 mode: .remoteExit,
                 state: .down,
                 profileID: profile.id,
                 profileName: profile.name,
                 lastError: String(describing: error)
-            )
+            ))
         }
     }
 
     private func tearDown() async {
-        readLoopRunning = false
-        started = false
-        exitProbe?.cancel()
-        exitProbe = nil
-        exit?.stop()
-        exit = nil
-        switching = false
-        exitSnapshot = ExitSnapshot()
-        if let stack {
-            await stack.stop()
+        let (oldExit, oldStack, oldLog) = stateLock.withLock {
+            readLoopRunning = false
+            started = false
+            exitProbe?.cancel()
+            exitProbe = nil
+            switching = false
+            exitSnapshot = ExitSnapshot()
+            let e = exit
+            let s = stack
+            let l = log
+            exit = nil
+            stack = nil
+            log = nil
+            return (e, s, l)
         }
-        stack = nil
-        if let log {
-            await log.stop()
-        }
-        log = nil
+        oldExit?.stop()
+        if let oldStack { await oldStack.stop() }
+        if let oldLog { await oldLog.stop() }
         classifier = nil
         hosts = nil
         dns = nil
         store = nil
         schedule = nil
-        outbound.removeAll()
+        queue.sync { outbound.removeAll() }
     }
 
     // MARK: - Settings
@@ -313,11 +331,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     // MARK: - Packet path
 
     private func readPackets() {
-        guard readLoopRunning else { return }
+        guard stateLock.withLock({ readLoopRunning }) else { return }
         packetFlow.readPackets { [weak self] packets, protocols in
             guard let self else { return }
             self.queue.async {
-                guard self.readLoopRunning else { return }
+                guard self.stateLock.withLock({ self.readLoopRunning }) else { return }
                 for packet in packets {
                     self.handle(packet)
                 }
@@ -328,10 +346,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
 
     private func handle(_ data: Data) {
+        let (switching, mode, exitState, exit) = stateLock.withLock {
+            (self.switching, self.mode, self.exitSnapshot.state, self.exit)
+        }
         if switching { return }
         switch mode {
         case .localOnly:
-            guard let stack else { return }
+            guard let stack = stateLock.withLock({ self.stack }) else { return }
             guard let packet = try? PacketCodec.parse(data) else {
                 // Unparseable: dropped rather than half-understood. The app's own
                 // stack retries, so this is a slow failure, not a silent one.
@@ -343,7 +364,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             // `connecting` is safe to write: wireguard-go queues or drops until
             // the handshake lands, and never emits plaintext. `down` and
             // `unavailable` are the kill switch.
-            guard exitSnapshot.state == .up || exitSnapshot.state == .connecting else {
+            guard exitState == .up || exitState == .connecting else {
                 return
             }
             guard let exit else { return }
@@ -410,7 +431,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     /// from the first line until the new transport is installed, so there is no
     /// window where a packet could take the old path.
     private func applyExit(payload: Data?) async -> ProviderReply {
-        guard started else { return .refused("tunnel is not running") }
+        guard stateLock.withLock({ started }) else { return .refused("tunnel is not running") }
         guard let payload,
               let request = try? JSONDecoder().decode(ExitControlRequest.self, from: payload) else {
             return .refused("unreadable exit request")
@@ -419,86 +440,127 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         // The app writes `exits.json` before sending this message. Reload so a
         // stale in-memory document cannot resurrect a deleted profile.
         let document = exitStore?.load() ?? .empty
-        exitDocument = document
+        stateLock.withLock { exitDocument = document }
 
-        switching = true
-        exit?.stop()
-        exit = nil
-        if let stack {
-            await stack.stop()
+        // Close the gate and detach the old transport under the lock. Packets
+        // are dropped from here until the new state is committed; no transport
+        // is stopped with the lock held.
+        let (oldExit, oldStack) = stateLock.withLock { () -> (ExitTransport?, UserspaceStack?) in
+            switching = true
+            let e = exit
+            let s = stack
+            exit = nil
+            stack = nil
+            return (e, s)
         }
-        stack = nil
+        oldExit?.stop()
+        if let oldStack { await oldStack.stop() }
 
         switch request.mode {
         case .localOnly:
-            mode = .localOnly
             do {
                 try setSettings(makeSettings(mode: .localOnly, profile: nil))
             } catch {
-                switching = false
-                exitSnapshot = ExitSnapshot(mode: .localOnly, state: .down,
+                let snapshot = ExitSnapshot(mode: .localOnly, state: .down,
                                             lastError: "settings: \(error)")
+                stateLock.withLock {
+                    mode = .localOnly
+                    exitSnapshot = snapshot
+                    switching = false
+                }
                 return .refused("could not apply local settings")
             }
             await startStack()
-            exitSnapshot = ExitSnapshot(mode: .localOnly, state: .off)
+            let snapshot = ExitSnapshot(mode: .localOnly, state: .off)
+            stateLock.withLock {
+                mode = .localOnly
+                exitSnapshot = snapshot
+                switching = false
+            }
+            return ProviderReply(ok: true, payload: try? JSONEncoder().encode(snapshot))
 
         case .remoteExit:
-            mode = .remoteExit
             let id = request.profileID ?? document.activeProfileID
             guard let profile = document.profiles.first(where: { $0.id == id }) else {
-                exitSnapshot = ExitSnapshot(mode: .remoteExit, state: .unavailable,
+                let snapshot = ExitSnapshot(mode: .remoteExit, state: .unavailable,
                                             lastError: "No exit profile is selected.")
-                switching = false
+                stateLock.withLock {
+                    mode = .remoteExit
+                    exitSnapshot = snapshot
+                    switching = false
+                }
                 return .refused("no such exit")
             }
             do {
                 try setSettings(makeSettings(mode: .remoteExit, profile: profile))
             } catch {
-                switching = false
-                exitSnapshot = ExitSnapshot(mode: .remoteExit, state: .down,
+                let snapshot = ExitSnapshot(mode: .remoteExit, state: .down,
                                             lastError: "settings: \(error)")
+                stateLock.withLock {
+                    mode = .remoteExit
+                    exitSnapshot = snapshot
+                    switching = false
+                }
                 return .refused("could not apply exit settings")
             }
-            startExit(profile: profile)
+            let (transport, snapshot) = makeExit(profile: profile)
+            stateLock.withLock {
+                mode = .remoteExit
+                exit = transport
+                exitSnapshot = snapshot
+                switching = false
+            }
+            return ProviderReply(ok: true, payload: try? JSONEncoder().encode(snapshot))
         }
-
-        switching = false
-        return ProviderReply(ok: true, payload: try? JSONEncoder().encode(exitSnapshot))
     }
 
     /// One probe per interval while the provider is up. Three consecutive
     /// failures mark the exit down; `handle` then drops everything.
     private func startExitProbe() {
-        exitProbe?.cancel()
-        exitProbe = Task { [weak self] in
+        let task = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(TunnelConstants.exitProbeInterval))
                 guard !Task.isCancelled, let self else { return }
                 self.queue.async { self.probeExit() }
             }
         }
+        stateLock.withLock {
+            if started {
+                exitProbe?.cancel()
+                exitProbe = task
+            } else {
+                task.cancel()
+            }
+        }
     }
 
     private func probeExit() {
-        guard !switching, mode == .remoteExit, let exit else { return }
-        let status = exit.status()
+        let (switching, mode, currentExit) = stateLock.withLock {
+            (self.switching, self.mode, self.exit)
+        }
+        guard !switching, mode == .remoteExit, let currentExit else { return }
+        let status = currentExit.status()
         let healthy = status.state == .up
             && status.handshakeAge >= 0
             && status.handshakeAge <= TunnelConstants.exitHandshakeMaxAge
 
-        if healthy {
-            exitSnapshot = status
-            exitSnapshot.consecutiveFailures = 0
-        } else {
-            let failures = exitSnapshot.consecutiveFailures + 1
-            exitSnapshot.handshakeAge = status.handshakeAge
-            exitSnapshot.lastError = status.lastError
-            exitSnapshot.consecutiveFailures = failures
-            if failures >= 3 {
-                exitSnapshot.state = .down
-            } else if exitSnapshot.state != .down {
-                exitSnapshot.state = .connecting
+        stateLock.withLock {
+            // A switch may have replaced the transport while status() ran;
+            // never apply a stale probe to the new one.
+            guard !switching, self.mode == .remoteExit, self.exit === currentExit else { return }
+            if healthy {
+                exitSnapshot = status
+                exitSnapshot.consecutiveFailures = 0
+            } else {
+                let failures = exitSnapshot.consecutiveFailures + 1
+                exitSnapshot.handshakeAge = status.handshakeAge
+                exitSnapshot.lastError = status.lastError
+                exitSnapshot.consecutiveFailures = failures
+                if failures >= 3 {
+                    exitSnapshot.state = .down
+                } else if exitSnapshot.state != .down {
+                    exitSnapshot.state = .connecting
+                }
             }
         }
     }
@@ -539,6 +601,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
 
     private func statusReply() async -> ProviderReply {
+        let (schedule, stack, exitSnapshot, dns, log, classifier, store) = stateLock.withLock {
+            (self.schedule, self.stack, self.exitSnapshot,
+             self.dns, self.log, self.classifier, self.store)
+        }
         guard let schedule else { return .refused("not running") }
         let health = await schedule.health()
         let flows = await stack?.flowCount ?? 0
@@ -564,7 +630,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
 
     private func logReply() async -> ProviderReply {
-        guard let log else { return .refused("no log") }
+        guard let log = stateLock.withLock({ self.log }) else { return .refused("no log") }
         await log.flush()
         let entries = await log.entries()
         let encoder = JSONEncoder()
@@ -579,6 +645,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     /// `includeAllNetworks` flag, and the extension's version of that check is
     /// inferred rather than measured.
     private func sweepReply(appSupplied: Data?) async -> ProviderReply {
+        let (schedule, store, log, classifier, mode, activeProfile) = stateLock.withLock {
+            (self.schedule, self.store, self.log, self.classifier,
+             self.mode, self.exitDocument.activeProfile)
+        }
         guard let schedule, let store, let log, let classifier else {
             return .refused("not running")
         }
@@ -587,7 +657,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             store: store,
             log: log,
             classifier: classifier,
-            settings: makeSettings(mode: mode, profile: exitDocument.activeProfile)
+            settings: makeSettings(mode: mode, profile: activeProfile)
         ))
         let report = await engine.sweep(keySchedule: schedule)
 
