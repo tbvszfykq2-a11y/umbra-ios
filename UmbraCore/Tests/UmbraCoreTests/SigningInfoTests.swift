@@ -53,4 +53,27 @@ final class SigningInfoTests: XCTestCase {
         let groups = SigningInfo.keychainCandidates(configured: nil, suffix: suffix, embedded: nil)
         XCTAssertEqual(groups, [suffix])
     }
+
+    func testParsesCMSWrappedProfile() throws {
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>TeamIdentifier</key><array><string>ABCDE12345</string></array>
+        <key>Entitlements</key><dict>
+          <key>com.apple.security.application-groups</key>
+          <array><string>ABCDE12345.group.com.umbra.app.umbra</string></array>
+          <key>keychain-access-groups</key>
+          <array><string>ABCDE12345.com.umbra.app.umbra</string></array>
+        </dict>
+        </dict></plist>
+        """
+        var data = Data("cms-signature-junk".utf8)
+        data.append(Data(plist.utf8))
+        data.append(Data("cms-trailer".utf8))
+
+        let parsed = try XCTUnwrap(SigningInfo.parse(data))
+        XCTAssertEqual(parsed.teamID, "ABCDE12345")
+        XCTAssertEqual(parsed.appGroups, ["ABCDE12345.group.com.umbra.app.umbra"])
+        XCTAssertEqual(parsed.keychainGroups, ["ABCDE12345.com.umbra.app.umbra"])
+    }
 }

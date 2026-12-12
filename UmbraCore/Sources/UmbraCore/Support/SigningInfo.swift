@@ -28,8 +28,15 @@ public enum SigningInfo {
     /// simulator and for unsigned builds, where no profile exists.
     public static func embedded(in bundle: Bundle = .main) -> Embedded? {
         guard let url = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
-              let start = data.range(of: Data("<?xml".utf8)),
+              let data = try? Data(contentsOf: url)
+        else { return nil }
+        return parse(data)
+    }
+
+    /// The CMS wrapper around a profile is not plist; the XML payload inside
+    /// is. Exposed for tests, which have no signed bundle.
+    public static func parse(_ data: Data) -> Embedded? {
+        guard let start = data.range(of: Data("<?xml".utf8)),
               let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex)
         else { return nil }
 

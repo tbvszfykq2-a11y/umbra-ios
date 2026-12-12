@@ -180,7 +180,7 @@ that leaks your reading list.
 ## Testing
 
 `UmbraCore` is testable on Linux with no simulator, which is why the crypto,
-scoring and models live there. 87 tests, including the RFC 8439 and RFC 5869
+scoring and models live there. 88 tests, including the RFC 8439 and RFC 5869
 vectors and the exit-profile model.
 
 The WireGuard shim has its own tests: two real `wireguard-go` devices exchange
