@@ -89,10 +89,25 @@ public actor KeySchedule {
     /// Rotates unconditionally. Returns the new epoch.
     @discardableResult
     public func rotate(now: Date = Date()) -> Epoch {
-        let next = current.index &+ 1
+        forceEpoch(current.index &+ 1, now: now)
+    }
+
+    /// Jumps to a specific epoch, for a process that has just restored older
+    /// records. Skips ahead when the target has already been used so a key is
+    /// never reused with a fresh counter.
+    public func setEpoch(atLeast index: UInt32, now: Date = Date()) {
+        if index <= current.index {
+            forceEpoch(current.index &+ 1, now: now)
+        } else {
+            forceEpoch(index, now: now)
+        }
+    }
+
+    @discardableResult
+    private func forceEpoch(_ index: UInt32, now: Date) -> Epoch {
         current = Epoch(
-            index: next,
-            key: RecordLayer.deriveKey(rootSecret: rootSecret, purpose: purpose, epoch: next),
+            index: index,
+            key: RecordLayer.deriveKey(rootSecret: rootSecret, purpose: purpose, epoch: index),
             startedAt: now,
             policy: current.policy
         )

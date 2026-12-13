@@ -83,6 +83,8 @@ actor UserspaceStack {
     /// jetsam limit.
     private static let receiveWindow: UInt16 = 64_240
     private static let maxOutOfOrder = 16
+    private static let maxOutOfOrderBytes = 64 * 1024
+    private static let maxUDPPending = 16
 
     init(
         dns: DNSSink,
@@ -213,25 +215,14 @@ actor UserspaceStack {
             return
         }
 
-        // Fail-closed rule 3: the verdict decides before a socket is opened, so
-        // a blocked app never gets a handshake to the far end.
+        // Insert the flow before awaiting the classifier. Otherwise a
+        // retransmitted SYN during the await takes the "no flow" path again,
+        // overwrites the first flow and leaks its socket. The transport is not
+        // opened until the verdict; a blocked app therefore never gets a
+        // handshake, it gets a RST.
+        reserveTCP(flowKey, packet: packet, header: header)
         let verdict = await classify(flowKey)
-        guard verdict.policy != .block else {
-            sendRST(
-                version: packet.version,
-                source: packet.destination,
-                destination: packet.source,
-                sourcePort: header.destinationPort,
-                destinationPort: header.sourcePort,
-                sequence: 0,
-                acknowledgement: header.sequence &+ 1
-            )
-            onFlowClosed(flowKey, verdict, 0, 0)
-            return
-        }
-
-        await openTCP(flowKey, packet: packet, header: header)
-        setVerdict(verdict, for: flowKey)
+        refuse(flowKey, verdict: verdict)
     }
 
     private func isDNSDestination(_ packet: PacketCodec.Packet, port: UInt16) -> Bool {
@@ -274,7 +265,14 @@ actor UserspaceStack {
         flow.dnsBuffer.append(payload)
         while flow.dnsBuffer.count >= 2 {
             let length = Int((UInt16(flow.dnsBuffer[0]) << 8) | UInt16(flow.dnsBuffer[1]))
-            guard length > 0, flow.dnsBuffer.count >= 2 + length else { return }
+            // RFC 7766 keepalive: a zero length frame takes two bytes and
+            // produces no response. Returning here used to stall the bridge
+            // forever because the header was never consumed.
+            if length == 0 {
+                flow.dnsBuffer.removeFirst(2)
+                continue
+            }
+            guard flow.dnsBuffer.count >= 2 + length else { return }
             let query = Data(flow.dnsBuffer[2..<(2 + length)])
             flow.dnsBuffer.removeFirst(2 + length)
 
@@ -290,11 +288,16 @@ actor UserspaceStack {
         }
     }
 
-    private func openTCP(
+    private func reserveTCP(
         _ flowKey: FlowKey,
         packet: PacketCodec.Packet,
         header: PacketCodec.TCPHeader
-    ) async {
+    ) {
+        // Drop an empty reservation that was never resolved (classifier task
+        // died) and start over, instead of leaving a flow with no connection.
+        if let existing = flows[flowKey] {
+            if existing.connection == nil { flows[flowKey] = nil } else { return }
+        }
         let flow = Flow(
             key: flowKey,
             version: packet.version,
@@ -308,7 +311,37 @@ actor UserspaceStack {
         flow.sndUna = UInt32.random(in: 1...UInt32.max / 2)
         flow.sndNxt = flow.sndUna
         flow.sndWnd = UInt32(header.window)
+        flow.pendingSYN = (packet, header)
         flows[flowKey] = flow
+    }
+
+    private func openTCP(
+        _ flowKey: FlowKey,
+        packet: PacketCodec.Packet,
+        header: PacketCodec.TCPHeader
+    ) {
+        // Reuse the reservation if it is still there: it may already hold
+        // pre-handshake payload and an advanced rcvNxt from a fast client.
+        let flow: Flow
+        if let reserved = flows[flowKey], reserved.connection == nil, reserved.pendingSYN != nil {
+            flow = reserved
+            flow.pendingSYN = nil
+        } else {
+            flow = Flow(
+                key: flowKey,
+                version: packet.version,
+                appAddress: packet.source,
+                remoteAddress: packet.destination,
+                appPort: header.sourcePort,
+                remotePort: header.destinationPort
+            )
+            flow.state = .synReceived
+            flow.rcvNxt = header.sequence &+ 1
+            flow.sndUna = UInt32.random(in: 1...UInt32.max / 2)
+            flow.sndNxt = flow.sndUna
+            flow.sndWnd = UInt32(header.window)
+            flows[flowKey] = flow
+        }
 
         let connection = NWConnection(
             host: NWEndpoint.Host(flowKey.destination),
@@ -332,6 +365,7 @@ actor UserspaceStack {
             flow.state = .established
             sendSegment(flow, flags: PacketCodec.tcpSYN | PacketCodec.tcpACK, payload: Data())
             flow.sndNxt = flow.sndNxt &+ 1
+            if flow.pendingSYN != nil { flow.pendingSYN = nil }
             startReceive(flow)
             flushPending(flow)
         case .failed, .waiting:
@@ -348,7 +382,7 @@ actor UserspaceStack {
     }
 
     private func startReceive(_ flow: Flow) {
-        flow.connection?.receive(minimumIncompleteLength: 1, maximumLength: 65_535) { [weak self] data, _, isComplete, error in
+        flow.connection?.receive(minimumIncompleteLength: 1, maximumLength: flow.mss) { [weak self] data, _, isComplete, error in
             Task {
                 await self?.receivedFromRemote(flow.key, data: data, isComplete: isComplete, error: error)
             }
@@ -357,11 +391,15 @@ actor UserspaceStack {
 
     private func receivedFromRemote(_ flowKey: FlowKey, data: Data?, isComplete: Bool, error: Error?) async {
         guard let flow = flows[flowKey] else { return }
+        // A connection that is already cancelled must not be re-armed: the
+        // callback would fire on a dead connection and spin.
+        guard flow.connection != nil else { return }
         flow.lastActivity = Date()
 
         if let data, !data.isEmpty {
             flow.bytesIn &+= UInt64(data.count)
-            // Chunk to the MSS so one app-side segment never exceeds the MTU.
+            // The receive was capped at the MSS, so this is one segment; the
+            // loop remains as a guard.
             var offset = 0
             let bytes = [UInt8](data)
             while offset < bytes.count {
@@ -428,7 +466,13 @@ actor UserspaceStack {
         }
 
         if header.flags & PacketCodec.tcpFIN != 0 {
-            flow.rcvNxt = header.sequence &+ UInt32(header.payload.count) &+ 1
+            // The FIN follows the payload, so its sequence is rcvNxt, not
+            // header.sequence. They differ when the segment is data+FIN or the
+            // app retransmitted after a gap. Any held payload has been
+            // overtaken by the FIN and is no longer deliverable.
+            flow.pending.removeAll()
+            let finSeq = flow.rcvNxt
+            flow.rcvNxt = finSeq &+ 1
             sendSegment(flow, flags: PacketCodec.tcpACK, payload: Data())
             switch flow.state {
             case .established:
@@ -458,13 +502,16 @@ actor UserspaceStack {
             sendSegment(flow, flags: PacketCodec.tcpACK, payload: Data())
             drainOutOfOrder(flow)
         } else if header.sequence &- flow.rcvNxt < UInt32(1 << 31) {
-            // Ahead of the window: buffer it and duplicate-ACK the gap.
-            if flow.outOfOrder.count < Self.maxOutOfOrder {
-                flow.outOfOrder[header.sequence] = header.payload
-            } else {
+            // Ahead of the window: buffer it and duplicate-ACK the gap. The
+            // depth cap alone is not enough — 16 maximum-size segments are
+            // far above the extension's memory budget.
+            if flow.outOfOrder.count >= Self.maxOutOfOrder
+                || flow.outOfOrderBytes + header.payload.count > Self.maxOutOfOrderBytes {
                 resetFlow(flow, reason: "out-of-order buffer overflow")
                 return
             }
+            flow.outOfOrder[header.sequence] = header.payload
+            flow.outOfOrderBytes += header.payload.count
             sendSegment(flow, flags: PacketCodec.tcpACK, payload: Data())
         } else {
             // Behind the window: already delivered, ACK again.
@@ -474,6 +521,7 @@ actor UserspaceStack {
 
     private func drainOutOfOrder(_ flow: Flow) {
         while let next = flow.outOfOrder.removeValue(forKey: flow.rcvNxt) {
+            flow.outOfOrderBytes = max(0, flow.outOfOrderBytes - next.count)
             flow.rcvNxt = flow.rcvNxt &+ UInt32(next.count)
             flow.bytesOut &+= UInt64(next.count)
             forward(flow, next)
@@ -545,7 +593,18 @@ actor UserspaceStack {
                     payload: answer
                 ))
             } else {
-                flow.connection?.send(content: header.payload, completion: .idempotent)
+                if let connection = flow.connection {
+                    if flow.state == .established {
+                        forwardDatagram(flow, connection: connection, header.payload)
+                    } else {
+                        // Socket still preparing: hold briefly. One element
+                        // used to be dropped per datagram once ready.
+                        if flow.pending.count >= Self.maxUDPPending {
+                            flow.pending.removeFirst()
+                        }
+                        flow.pending.append(header.payload)
+                    }
+                }
             }
             return
         }
@@ -598,13 +657,12 @@ actor UserspaceStack {
             using: .udp
         )
         flow.connection = connection
+        flow.state = .established
         connection.stateUpdateHandler = { [weak self] state in
             Task { await self?.udpState(flowKey, state) }
         }
         connection.start(queue: queue)
         flow.bytesOut &+= UInt64(header.payload.count)
-        // The first datagram is held until the socket is ready; sending on a
-        // preparing connection is legal but ordering is clearer this way.
         flow.pending.append(header.payload)
     }
 
@@ -612,8 +670,12 @@ actor UserspaceStack {
         guard let flow = flows[flowKey], !flow.isDNSBridge else { return }
         switch state {
         case .ready:
-            for datagram in flow.pending {
-                flow.connection?.send(content: datagram, completion: .idempotent)
+            // One initial receive, then chain inside receivedDatagram. Calling
+            // it here and there would double the outstanding receives.
+            if let connection = flow.connection {
+                for datagram in flow.pending {
+                    forwardDatagram(flow, connection: connection, datagram)
+                }
             }
             flow.pending.removeAll()
             startUDPReceive(flow)
@@ -622,6 +684,17 @@ actor UserspaceStack {
         default:
             break
         }
+    }
+
+    /// Sends one datagram, holding it in a bounded queue while the socket is
+    /// still preparing. `.idempotent` only retries on a dropped connection, and
+    /// connection reuse makes that path reachable; `.contentProcessed` gives an
+    /// error callback, which is the only signal there is for a real drop.
+    private func forwardDatagram(_ flow: Flow, connection: NWConnection, _ datagram: Data) {
+        connection.send(content: datagram, completion: .contentProcessed { [weak self] error in
+            guard error != nil, let self else { return }
+            Task { await self.sendFailed(flow.key) }
+        })
     }
 
     private func startUDPReceive(_ flow: Flow) {
@@ -634,6 +707,7 @@ actor UserspaceStack {
 
     private func receivedDatagram(_ flowKey: FlowKey, data: Data?, isComplete: Bool, error: Error?) async {
         guard let flow = flows[flowKey] else { return }
+        guard flow.connection != nil else { return }
         flow.lastActivity = Date()
         if let data, !data.isEmpty {
             flow.bytesIn &+= UInt64(data.count)
@@ -757,6 +831,7 @@ actor UserspaceStack {
     private func closeFlow(_ flow: Flow, reason: String = "closed") {
         guard flows.removeValue(forKey: flow.key) != nil else { return }
         flow.connection?.cancel()
+        // Nil the reference: later callbacks for this flow see nil and stop.
         flow.connection = nil
         _ = reason
         onFlowClosed(flow.key, flow.verdict, flow.bytesOut, flow.bytesIn)
@@ -767,15 +842,18 @@ actor UserspaceStack {
         flows[flowKey]?.verdict = verdict
     }
 
-    /// Drops a flow the classifier refused, with a RST for TCP.
+    /// Drops a flow the classifier refused, with a RST for TCP. A flow that is
+    /// still alive only records the verdict.
     func refuse(_ flowKey: FlowKey, verdict: FlowVerdict) {
-        guard let flow = flows[flowKey] else { return }
+        guard let flow = flows[flowKey], let pending = flow.pendingSYN else { return }
+        flow.pendingSYN = nil
         flow.verdict = verdict
-        if flow.key.proto == PacketCodec.protoTCP {
-            resetFlow(flow, reason: "blocked by policy")
-        } else {
-            closeFlow(flow, reason: "blocked by policy")
+        guard verdict.policy != .allow else {
+            openTCP(flowKey, packet: pending.packet, header: pending.header)
+            return
         }
+        openTCP(flowKey, packet: pending.packet, header: pending.header)
+        resetFlow(flow, reason: "blocked by policy")
     }
 }
 
@@ -826,7 +904,11 @@ final class Flow: @unchecked Sendable {
 
     var unacked: [Unacked] = []
     var outOfOrder: [UInt32: Data] = [:]
+    var outOfOrderBytes = 0
     var pending: [Data] = []
+    /// A SYN reservation waiting for its verdict. Holds the parse result so
+    /// the socket can be opened with the original sequence/window afterwards.
+    var pendingSYN: (packet: PacketCodec.Packet, header: PacketCodec.TCPHeader)?
 
     var retransmitDue: Date?
     var retransmitAttempts = 0

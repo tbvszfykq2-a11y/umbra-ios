@@ -9,7 +9,7 @@ import WireGuardGo
 /// lifetime: one device per active profile, torn down before a switch, and a
 /// nil device means no packets can be written.
 final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSinkProtocol {
-    var onPacket: ((Data) -> Void)?
+    var onPacket: ((Data) -> Bool)?
 
     private var tunnel: WireGuardGoMobileTunnel?
     private var profileID: UUID?
@@ -115,9 +115,9 @@ final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSinkP
 
     // MARK: - WireGuardGoPacketSink
 
-    @objc func deliver(_ packet: Data?) {
-        guard let packet, !packet.isEmpty else { return }
-        onPacket?(packet)
+    @objc func deliver(_ packet: Data?) -> Bool {
+        guard let packet, !packet.isEmpty, let onPacket else { return false }
+        return onPacket(packet)
     }
 }
 
@@ -125,7 +125,7 @@ final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSinkP
 
 /// Built without the Go framework: remoteExit is refused rather than faked.
 final class WireGuardExit: NSObject, ExitTransport {
-    var onPacket: ((Data) -> Void)?
+    var onPacket: ((Data) -> Bool)?
 
     func start(profile: ExitProfile, privateKey: Data) throws {
         throw ExitTransportError.unavailable

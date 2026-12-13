@@ -25,9 +25,11 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 )
 
-// PacketSink receives decrypted IP packets for writePackets.
+// PacketSink receives decrypted IP packets for writePackets. It returns false
+// when the host could not take the packet, so the fake TUN can count the drop
+// instead of pretending delivery succeeded.
 type PacketSink interface {
-	Deliver(packet []byte)
+	Deliver(packet []byte) bool
 }
 
 // Config is the JSON contract with Swift. PrivateKey is present only in the
@@ -42,7 +44,13 @@ type Config struct {
 }
 
 // Tunnel is one live WireGuard device.
+//
+// mu guards the three fields: Stop may run on a different thread from the
+// packet path, and `WritePacket` must not dereference a tunnel that has been
+// closed underneath it. The device call itself runs under the read lock so
+// wireguard-go does not see a concurrent Close.
 type Tunnel struct {
+	mu   sync.RWMutex
 	dev  *device.Device
 	tun  *packetTun
 	bind *udpBind
@@ -76,20 +84,25 @@ func Start(cfgJSON string, sink PacketSink) (*Tunnel, error) {
 	}
 	_ = fns
 
-	logger := &device.Logger{Verbosef: func(string, ...any) {}, Errorf: func(string, ...any) {}}
+	logger := &device.Logger{Verbosef: func(string, ...any) {}, Errorf: func(format string, args ...any) {
+
+		fmt.Printf("umbra-wg: "+format+"\n", args...)
+	}}
 	dev := device.NewDevice(t, b, logger)
 
 	uapi, err := uapiConfig(cfg)
 	if err != nil {
-		dev.Close()
+		t.abort()
 		return nil, err
 	}
 	if err := dev.IpcSet(uapi); err != nil {
 		dev.Close()
+		t.abort()
 		return nil, fmt.Errorf("ipc: %w", err)
 	}
 	if err := dev.Up(); err != nil {
 		dev.Close()
+		t.abort()
 		return nil, fmt.Errorf("up: %w", err)
 	}
 	return &Tunnel{dev: dev, tun: t, bind: b}, nil
@@ -138,35 +151,51 @@ func decodeKey(s string) ([]byte, error) {
 
 // WritePacket encrypts one IP packet. It must not be called after Stop.
 func (t *Tunnel) WritePacket(packet []byte) error {
-	if t == nil || t.tun == nil {
+	if t == nil {
+		return errors.New("tunnel is stopped")
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if t.tun == nil {
 		return errors.New("tunnel is stopped")
 	}
 	return t.tun.inject(packet)
 }
 
-// Stop tears the device down and closes the socket.
+// Stop tears the device down and closes the socket. It is idempotent and safe
+// to race with WritePacket: the write lock waits for in-flight writes.
 func (t *Tunnel) Stop() {
 	if t == nil {
 		return
 	}
-	if t.dev != nil {
-		t.dev.Close()
-	}
-	if t.tun != nil {
-		t.tun.Close()
-	}
-	if t.bind != nil {
-		t.bind.Close()
-	}
+	t.mu.Lock()
+	dev, pt, b := t.dev, t.tun, t.bind
 	t.dev, t.tun, t.bind = nil, nil, nil
+	t.mu.Unlock()
+
+	if dev != nil {
+		dev.Close()
+	}
+	if pt != nil {
+		pt.Close()
+	}
+	if b != nil {
+		b.Close()
+	}
 }
 
 // StatusJSON reports handshake age and counters for the 15s health probe.
 func (t *Tunnel) StatusJSON() string {
-	if t == nil || t.dev == nil {
+	if t == nil {
 		return `{"up":false}`
 	}
-	raw, err := t.dev.IpcGet()
+	t.mu.RLock()
+	dev := t.dev
+	t.mu.RUnlock()
+	if dev == nil {
+		return `{"up":false}`
+	}
+	raw, err := dev.IpcGet()
 	if err != nil {
 		return `{"up":false}`
 	}
@@ -238,13 +267,23 @@ func (t *packetTun) inject(packet []byte) error {
 		return net.ErrClosed
 	default:
 	}
+
 	select {
 	case t.in <- packet:
 		return nil
 	default:
-		// Backpressure rather than blocking the packet-flow callback. The
-		// transport is down for our purposes; the provider drops too.
-		t.dropped.Add(1)
+	}
+	// Full: drop the oldest queued packet, not the newest. The newest is the
+	// one the handshake or the retransmit is waiting on.
+	t.dropped.Add(1)
+	select {
+	case <-t.in:
+	default:
+	}
+	select {
+	case t.in <- packet:
+		return nil
+	default:
 		return errors.New("tun queue full")
 	}
 }
@@ -252,6 +291,15 @@ func (t *packetTun) inject(packet []byte) error {
 func (t *packetTun) File() *os.File { return nil }
 
 func (t *packetTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	// Drain before looking at the closed flag: Close does not drain `in`, and
+	// choosing between two ready cases at random would lose queued packets.
+	select {
+	case packet := <-t.in:
+		n := copy(bufs[0][offset:], packet)
+		sizes[0] = n
+		return 1, nil
+	default:
+	}
 	select {
 	case packet := <-t.in:
 		n := copy(bufs[0][offset:], packet)
@@ -262,10 +310,15 @@ func (t *packetTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	}
 }
 
+// Write hands each decrypted packet to the host. The host is non-blocking, so
+// this stays on wireguard-go's single event goroutine; a false result is a
+// drop and is counted rather than reported as delivery.
 func (t *packetTun) Write(bufs [][]byte, offset int) (int, error) {
 	for _, buf := range bufs {
 		packet := append([]byte(nil), buf[offset:]...)
-		t.sink.Deliver(packet)
+		if !t.sink.Deliver(packet) {
+			t.dropped.Add(1)
+		}
 	}
 	return len(bufs), nil
 }
@@ -275,14 +328,25 @@ func (t *packetTun) Name() (string, error)    { return "umbra0", nil }
 func (t *packetTun) Events() <-chan tun.Event { return t.events }
 func (t *packetTun) BatchSize() int           { return 1 }
 
+func (t *packetTun) droppedCount() uint64 { return t.dropped.Load() }
+
 func (t *packetTun) Close() error {
 	t.closeOne.Do(func() {
 		close(t.closed)
-		t.events <- tun.EventDown
+		// Buffered (4) and sent exactly once; non-blocking so Close can never
+		// deadlock if nobody is reading events.
+		select {
+		case t.events <- tun.EventDown:
+		default:
+		}
 		close(t.events)
 	})
 	return nil
 }
+
+// abort closes a tunnel that never became a device (device.NewDevice starts
+// readers synchronously, so its channels must be closed or they leak).
+func (t *packetTun) abort() { _ = t.Close() }
 
 // MARK: - UDP bind
 

@@ -247,10 +247,10 @@ final class SystemTunnelController: TunnelController {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        guard let entries = try? decoder.decode([AuditEntry].self, from: payload) else {
+        guard let snapshot = try? decoder.decode(AuditReply.self, from: payload) else {
             return AuditLogSnapshot(entries: [], status: .empty)
         }
-        return AuditLogSnapshot(entries: entries, status: .intact(count: entries.count))
+        return AuditLogSnapshot(entries: snapshot.entries, status: snapshot.chain)
     }
 
     func providerStatus() async -> ProviderStatus? {

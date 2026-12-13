@@ -5,8 +5,9 @@ final class AuditLogTests: XCTestCase {
 
     private let root = Data(repeating: 0x42, count: 32)
 
-    private func entry(_ host: String = "example.com") -> AuditEntry {
+    private func entry(_ host: String = "example.com", at: Date = Date()) -> AuditEntry {
         AuditEntry(
+            at: at,
             bundleID: "com.example.app",
             host: host,
             port: 443,
@@ -87,6 +88,73 @@ final class AuditLogTests: XCTestCase {
         let snapshot = await log.snapshot()
         // Two records must not share a prefix beyond the fixed header fields.
         XCTAssertNotEqual(snapshot[0].record.prefix(15), snapshot[1].record.prefix(15))
+    }
+
+    func testVerifyDetectsReorderedRecords() async throws {
+        let log = AuditLog(rootSecret: root)
+        try await log.append(entry("a.example", at: Date().addingTimeInterval(-10)))
+        try await log.append(entry("b.example", at: Date()))
+        var snapshot = await log.snapshot()
+        snapshot.swapAt(0, 1)
+        try await log.restore(snapshot)
+        let status = await log.verify()
+        guard case .broken(let index, _) = status else {
+            return XCTFail("reorder should break the chain, got \(status)")
+        }
+        XCTAssertEqual(index, 0)
+    }
+
+    func testVerifyDetectsDroppedRecord() async throws {
+        let log = AuditLog(rootSecret: root)
+        for host in ["a", "b", "c"] {
+            try await log.append(entry(host))
+        }
+        var snapshot = await log.snapshot()
+        snapshot.remove(at: 1)
+        try await log.restore(snapshot)
+        let status = await log.verify()
+        XCTAssertFalse(status.isIntact)
+    }
+
+    func testVerifyDetectsForgedLink() async throws {
+        let log = AuditLog(rootSecret: root)
+        try await log.append(entry("a.example"))
+        try await log.append(entry("b.example"))
+        var snapshot = await log.snapshot()
+        let second = snapshot[1]
+        snapshot[1] = AuditLog.SealedEntry(
+            record: second.record,
+            at: second.at,
+            epoch: second.epoch,
+            link: Data(repeating: 7, count: 32)
+        )
+        try await log.restore(snapshot)
+        let status = await log.verify()
+        XCTAssertFalse(status.isIntact)
+    }
+
+    func testRestoreKeepsRecordsOpenableAndAdvancesEpoch() async throws {
+        let log = AuditLog(rootSecret: root)
+        try await log.append(entry("a.example"))
+        try await log.append(entry("b.example"))
+        let snapshot = await log.snapshot()
+        let originalLast = snapshot.last!
+
+        try await log.restore(snapshot)
+        // The restored records must still open under their own epoch, not a
+        // freshly re-sealed counter.
+        let opened = try await log.open(originalLast)
+        XCTAssertEqual(opened.host, "b.example")
+        let restoredStatus = await log.verify()
+        XCTAssertEqual(restoredStatus, .intact(count: 2))
+
+        // The next append must use a new epoch, so a crash cannot reuse a
+        // counter with a key that has already sealed data.
+        try await log.append(entry("c.example"))
+        let after = await log.snapshot()
+        XCTAssertGreaterThan(after.last!.epoch, originalLast.epoch)
+        let afterStatus = await log.verify()
+        XCTAssertEqual(afterStatus, .intact(count: 3))
     }
 }
 

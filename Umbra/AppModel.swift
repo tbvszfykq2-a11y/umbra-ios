@@ -161,21 +161,25 @@ final class AppModel {
         }
     }
 
+    /// Last rendered status, to avoid touching observable state when the poll
+    /// returns the same bytes. `bytesIn/Out` change constantly, so they are
+    /// excluded from the comparison and updated only when they differ.
     func refresh() async {
         let snapshot = await controller.snapshot()
         if snapshot.state != state {
             record(snapshot.state, reason: .unknown)
+            state = snapshot.state
         }
-        state = snapshot.state
-        bytesIn = snapshot.bytesIn
-        bytesOut = snapshot.bytesOut
-        installed = snapshot.installed
-        onDemand = snapshot.onDemand
-        includeAllNetworks = snapshot.includeAllNetworks
-        keyHealth = nil
+        if bytesIn != snapshot.bytesIn { bytesIn = snapshot.bytesIn }
+        if bytesOut != snapshot.bytesOut { bytesOut = snapshot.bytesOut }
+        if installed != snapshot.installed { installed = snapshot.installed }
+        if onDemand != snapshot.onDemand { onDemand = snapshot.onDemand }
+        if includeAllNetworks != snapshot.includeAllNetworks {
+            includeAllNetworks = snapshot.includeAllNetworks
+        }
         if let status = await controller.providerStatus() {
-            keyHealth = status.keyHealth
-            exitSnapshot = status.exit
+            if status.keyHealth != keyHealth { keyHealth = status.keyHealth }
+            if exitSnapshot != status.exit { exitSnapshot = status.exit }
         }
         if fingerprint == nil { fingerprint = await controller.rootFingerprint() }
     }
@@ -235,7 +239,6 @@ final class AppModel {
 
     var exitMode: TunnelMode { exitDocument.mode }
     var activeExit: ExitProfile? { exitDocument.activeProfile }
-
     var exitHeadline: String {
         switch exitSnapshot.state {
         case .up: return "Exit up"
@@ -306,7 +309,11 @@ final class AppModel {
             fault = String(describing: error)
             return
         }
-        await pushExitControl()
+        // Only a running remote tunnel uses the default; reloading the restarts
+        // the active exit for no reason.
+        if exitMode == .remoteExit {
+            await pushExitControl()
+        }
     }
 
     func switchToExit(_ id: UUID) async {
@@ -324,6 +331,11 @@ final class AppModel {
 
     /// Returns a message on failure so the import sheet can show it in place.
     func importExit(_ text: String) async -> String? {
+        // Refuse before doing key chain work; otherwise a duplicate import
+        // leaves an orphan key item behind.
+        guard RootSecretStore.hasKey else {
+            return "Start the tunnel once before importing an exit; the exit key is sealed with the enclave root."
+        }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let data = trimmed.data(using: .utf8) else { return "The profile is not text." }
         let payload: ExitProfileImport
@@ -337,13 +349,17 @@ final class AppModel {
             guard !exitDocument.profiles.contains(where: { $0.id == profile.id }) else {
                 return "An exit with that id already exists."
             }
-            try ExitKeychain.save(key, for: profile.id)
+            try ExitKeychain.store(key, for: profile.id)
             exitDocument.profiles.append(profile)
             if exitDocument.activeProfileID == nil {
                 exitDocument.activeProfileID = profile.id
             }
             try persistExits()
+            // A new profile is not live until the exit is selected; otherwise
+            // importing while remote just leaves the tunnel on the old one.
             if exitMode == .remoteExit {
+                exitDocument.activeProfileID = profile.id
+                try persistExits()
                 await pushExitControl()
             }
             return nil
@@ -358,15 +374,18 @@ final class AppModel {
         if exitDocument.activeProfileID == id {
             exitDocument.activeProfileID = exitDocument.profiles.first?.id
         }
+        // No profiles left is not a remote tunnel: say so in the document,
+        // otherwise the provider retries an exit that cannot exist.
+        if exitDocument.profiles.isEmpty {
+            exitDocument.mode = .localOnly
+        }
         do {
             try persistExits()
         } catch {
             fault = String(describing: error)
             return
         }
-        if exitMode == .remoteExit {
-            await pushExitControl()
-        }
+        await pushExitControl()
     }
 
     // MARK: - Sweep

@@ -34,7 +34,7 @@ enum TunnelProbes {
             TunnelStatusProbeImpl(),
             RouteProbe(settings: settings),
             IPv6Probe(settings: settings),
-            DNSClaimProbeImpl(),
+            DNSClaimProbeImpl(settings: settings),
             DNSTransportProbeImpl(),
             CanaryProbe(),
             KillSwitchProbeImpl(),
@@ -121,14 +121,30 @@ struct IPv6Probe: IPv6ClaimProbe {
 
 // MARK: - DNS
 
-/// `dns.claimed` — the resolver points at the tunnel.
+/// `dns.claimed` — every name is resolved by a server on the tunnel.
+///
+/// Measured from the settings that were installed, not asserted: the servers
+/// list and the match-domain list are the two things that decide whether a
+/// query can escape.
 struct DNSClaimProbeImpl: DNSClaimProbe {
     let id = "dns.claimed"
+    let servers: [String]
+    let matchesEveryDomain: Bool
+
+    init(settings: NEPacketTunnelNetworkSettings) {
+        servers = settings.dnsSettings?.servers ?? []
+        matchesEveryDomain = settings.dnsSettings?.matchDomains?.contains("") ?? false
+    }
 
     func dnsClaim(_ context: LeakContext) async throws -> LeakObservation {
-        // The sink is installed as the only resolver on the tunnel interface
-        // with an empty match-domain list, which means every name.
-        .pass("The tunnel resolver is the only configured server and matches every domain.", confidence: .measured)
+        guard !servers.isEmpty else {
+            return .fail("No resolver is configured on the tunnel.", confidence: .measured)
+        }
+        let list = servers.joined(separator: ", ")
+        guard matchesEveryDomain else {
+            return .warn("Resolver \(list) is set but does not match every domain.", confidence: .measured)
+        }
+        return .pass("\(list) is the only resolver and matches every domain.", confidence: .measured)
     }
 }
 

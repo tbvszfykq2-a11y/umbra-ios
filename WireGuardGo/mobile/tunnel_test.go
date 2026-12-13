@@ -14,10 +14,12 @@ import (
 
 type chanSink struct{ ch chan []byte }
 
-func (s *chanSink) Deliver(p []byte) {
+func (s *chanSink) Deliver(p []byte) bool {
 	select {
 	case s.ch <- append([]byte(nil), p...):
+		return true
 	default:
+		return false
 	}
 }
 
@@ -141,5 +143,92 @@ func TestRejectsBadMTU(t *testing.T) {
 	})
 	if _, err := Start(string(cfg), &chanSink{ch: make(chan []byte, 1)}); err == nil {
 		t.Fatal("expected an MTU error")
+	}
+}
+
+// TestConcurrentWritesAndStop races the packet path against Stop. Before the
+// RWMutex this dereferenced a nil tun and panicked.
+func TestConcurrentWritesAndStop(t *testing.T) {
+	priv, pub := keypair(t)
+	cfg, _ := json.Marshal(Config{
+		PrivateKey:    priv,
+		PeerPublicKey: pub,
+		AllowedIPs:    []string{"0.0.0.0/0"},
+		MTU:           1280,
+	})
+	tun, err := Start(string(cfg), &chanSink{ch: make(chan []byte, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tun.Stop()
+
+	done := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			pkt := ipv4Packet([4]byte{10, 0, 0, 1}, [4]byte{10, 0, 0, 2}, "x")
+			for j := 0; j < 500; j++ {
+				_ = tun.WritePacket(pkt)
+				_ = tun.StatusJSON()
+			}
+		}()
+	}
+	time.Sleep(2 * time.Millisecond)
+	tun.Stop()
+	for i := 0; i < 4; i++ {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("writer did not finish after Stop")
+		}
+	}
+}
+
+// TestReadDrainsAfterClose checks that packets queued before Close are still
+// returned before the closed error, rather than being lost to a random select.
+func TestReadDrainsAfterClose(t *testing.T) {
+	tun := newPacketTun(1280, &chanSink{ch: make(chan []byte, 1)})
+	if err := tun.inject([]byte{1, 2, 3, 4}); err != nil {
+		t.Fatal(err)
+	}
+	_ = tun.Close()
+
+	buf := make([][]byte, 1)
+	buf[0] = make([]byte, 64)
+	sizes := make([]int, 1)
+	n, err := tun.Read(buf, sizes, 0)
+	if err != nil || n != 1 || sizes[0] != 4 {
+		t.Fatalf("queued packet lost on close: n=%d size=%d err=%v", n, sizes[0], err)
+	}
+	if _, err := tun.Read(buf, sizes, 0); err == nil {
+		t.Fatal("expected closed error after the queue drained")
+	}
+}
+
+// TestInjectDropsOldest checks the full-queue policy: the newest packet is the
+// one kept.
+func TestInjectDropsOldest(t *testing.T) {
+	tun := newPacketTun(1280, &chanSink{ch: make(chan []byte, 1)})
+	pkt := func(b byte) []byte { return []byte{0x45, b} }
+	for i := 0; i < 300; i++ {
+		_ = tun.inject(pkt(byte(i)))
+	}
+	if tun.droppedCount() == 0 {
+		t.Fatal("expected drops to be counted")
+	}
+	_ = tun.Close() // so the drain below terminates
+	buf := make([][]byte, 1)
+	buf[0] = make([]byte, 64)
+	sizes := make([]int, 1)
+	last := byte(0)
+	for {
+		n, err := tun.Read(buf, sizes, 0)
+		if err != nil || n != 1 {
+			break
+		}
+		last = buf[0][1]
+	}
+	if last != 43 { // byte(299), the final injected packet
+		t.Fatalf("newest packet was not kept: tail is %d", last)
 	}
 }

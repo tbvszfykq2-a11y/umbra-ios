@@ -4,8 +4,9 @@ import UmbraCore
 /// The packet interface the provider needs from an exit. The WireGuard
 /// implementation is the only production one; tests can substitute a fake.
 protocol ExitTransport: AnyObject {
-    /// Decrypted packets coming back from the exit.
-    var onPacket: ((Data) -> Void)? { get set }
+    /// Decrypted packets coming back from the exit. Returns false when the
+    /// provider could not take the packet, so the Go side can count the drop.
+    var onPacket: ((Data) -> Bool)? { get set }
 
     func start(profile: ExitProfile, privateKey: Data) throws
     func stop()

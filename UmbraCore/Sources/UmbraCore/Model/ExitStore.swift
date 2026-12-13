@@ -67,15 +67,23 @@ public enum ExitKeychain {
     private static var baseQuery: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccessGroup as String: RootSecretStore.accessGroup
+            kSecAttrService as String: service
         ]
     }
 
-    public static func save(_ key: Data, for id: UUID) throws {
-        guard key.count == 32 else { throw Failure.status(errSecParam) }
+    /// Resolves the access group at call time instead of inside the static
+    /// query. The prefix can come from a profile that is embedded moments
+    /// later; a query built once would pin the unsigned (unprefixed) value.
+    private static func scopedQuery(account: String) -> [String: Any] {
         var query = baseQuery
-        query[kSecAttrAccount as String] = id.uuidString
+        query[kSecAttrAccessGroup as String] = RootSecretStore.accessGroup
+        query[kSecAttrAccount as String] = account
+        return query
+    }
+
+    public static func store(_ key: Data, for id: UUID) throws {
+        guard key.count == 32 else { throw Failure.status(errSecParam) }
+        let query = scopedQuery(account: id.uuidString)
         let attributes: [String: Any] = [
             kSecValueData as String: key,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -90,12 +98,12 @@ public enum ExitKeychain {
     }
 
     public static func load(for id: UUID) throws -> Data {
-        var query = baseQuery
-        query[kSecAttrAccount as String] = id.uuidString
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        let query = scopedQuery(account: id.uuidString)
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        let status = SecItemCopyMatching(lookup as CFDictionary, &item)
         guard status != errSecItemNotFound else { throw Failure.missing }
         guard status == errSecSuccess, let data = item as? Data else {
             throw Failure.status(status)
@@ -104,18 +112,26 @@ public enum ExitKeychain {
     }
 
     public static func delete(for id: UUID) {
-        var query = baseQuery
-        query[kSecAttrAccount as String] = id.uuidString
+        let query = scopedQuery(account: id.uuidString)
         SecItemDelete(query as CFDictionary)
     }
 
     public static func hasKey(for id: UUID) -> Bool {
         (try? load(for: id)) != nil
     }
+
+    /// Removes every stored exit key for known accounts.
+    public static func deleteAll(accounts: [String]) {
+        for account in accounts {
+            SecItemDelete(scopedQuery(account: account) as CFDictionary)
+        }
+    }
     #else
-    public static func save(_ key: Data, for id: UUID) throws { throw Failure.unavailable }
+    public static func store(_ key: Data, for id: UUID) throws { throw Failure.unavailable }
+    public static func save(_ key: Data, for id: UUID) throws { try store(key, for: id) }
     public static func load(for id: UUID) throws -> Data { throw Failure.unavailable }
     public static func delete(for id: UUID) {}
+    public static func deleteAll(accounts: [String]) {}
     public static func hasKey(for id: UUID) -> Bool { false }
     #endif
 }

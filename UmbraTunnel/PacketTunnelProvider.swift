@@ -104,7 +104,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     override func wake() {}
 
     private func bringUp() async throws {
-        guard !started else { return }
+        guard stateLock.withLock({ !started }) else { return }
 
         // 1. Policy first. A failure here is fatal, not a default.
         guard let container = TunnelConstants.appGroupContainer else {
@@ -128,6 +128,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         // key the app created. It is never read from a file.
         let rootSecret = try RootSecret.require()
 
+        // One schedule, shared. The log derives with `.auditLog`; the sweep and
+        // the Keys screen read and rotate this one.
         let schedule = KeySchedule(rootSecret: rootSecret, purpose: .captureBuffer)
         self.schedule = schedule
 
@@ -142,16 +144,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
         let log = TunnelLog(containerURL: container, rootSecret: rootSecret)
         self.log = log
+        await log.restore()
 
         // 2. Settings, mode-aware.
         let settings = makeSettings(mode: document.mode, profile: document.activeProfile)
 
         // 3. Claim routes. From here the system holds anything not in the
         //    tunnel, so a later failure is a hold, not a leak.
-        try setSettings(settings)
+        try await setSettings(settings)
 
         // 4. Stack or exit. A missing exit key is not fatal to the provider:
         //    the tunnel comes up and every off-device packet is dropped.
+        stateLock.withLock { started = true }
         if document.mode == .localOnly {
             await startStack()
             stateLock.withLock {
@@ -168,18 +172,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         }
 
         // 5. Read loop.
-        stateLock.withLock {
-            started = true
-            readLoopRunning = true
-        }
+        stateLock.withLock { readLoopRunning = true }
         await log.start()
         startExitProbe()
         readPackets()
     }
 
     /// Builds and starts the local userspace stack. Only used in `localOnly`.
-    private func startStack() async {
-        guard let classifier, let dns else { return }
+    @discardableResult
+    private func startStack() async -> Bool {
+        guard let classifier, let dns else { return false }
+        guard stateLock.withLock({ started }) else { return false }
         let stack = UserspaceStack(
             dns: dns,
             classify: { [weak classifier] key in
@@ -197,6 +200,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         )
         stateLock.withLock { self.stack = stack }
         await stack.start()
+        return true
     }
 
     /// Builds one WireGuard device without touching shared state. The caller
@@ -214,7 +218,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             let key = try ExitKeychain.load(for: profile.id)
             let transport = WireGuardExit()
             transport.onPacket = { [weak self] packet in
-                self?.enqueue(packet)
+                self?.deliverFromExit(packet) ?? false
             }
             try transport.start(profile: profile, privateKey: key)
             return (transport, ExitSnapshot(
@@ -238,9 +242,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         let (oldExit, oldStack, oldLog) = stateLock.withLock {
             readLoopRunning = false
             started = false
+            switching = false
             exitProbe?.cancel()
             exitProbe = nil
-            switching = false
             exitSnapshot = ExitSnapshot()
             let e = exit
             let s = stack
@@ -258,7 +262,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         dns = nil
         store = nil
         schedule = nil
-        queue.sync { outbound.removeAll() }
+        queue.sync {
+            outbound.removeAll()
+            outboundFlushScheduled = false
+            outboundLock.withLock { outboundDepth = 0 }
+        }
     }
 
     // MARK: - Settings
@@ -317,15 +325,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         return (String(parts[0]), mask)
     }
 
-    private func setSettings(_ settings: NEPacketTunnelNetworkSettings) throws {
-        let semaphore = DispatchSemaphore(value: 0)
-        var failure: Error?
-        setTunnelNetworkSettings(settings) { error in
-            failure = error
-            semaphore.signal()
+    private func setSettings(_ settings: NEPacketTunnelNetworkSettings) async throws {
+        // The continuation, not a semaphore: the completion can be delivered on
+        // the caller's queue, and a blocked queue would deadlock.
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            setTunnelNetworkSettings(settings) { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
         }
-        semaphore.wait()
-        if let failure { throw failure }
     }
 
     // MARK: - Packet path
@@ -372,30 +383,60 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         }
     }
 
-    /// Queues an outbound packet and schedules one flush per turn.
-    ///
-    /// The stack calls this from its own actor, so every mutation of
-    /// `outbound` is hopped onto the provider's serial queue first.
+    /// The packet path hops onto `queue` and hands back whether the packet was
+    /// accepted, so the exit transport can report a drop instead of claiming
+    /// delivery. The queue is the only writer of `outbound`, so the depth test
+    /// and the append are atomic with respect to each other.
+    private let outboundCap = 1024
+    private let outboundLock = NSLock()
+    private var outboundDepth = 0
+
+    /// Decrypted packets coming from the exit. Called on a Go thread, so it
+    /// must not block: queue the hop and return immediately.
+    private func deliverFromExit(_ packet: Data) -> Bool {
+        let accepted = outboundLock.withLock { () -> Bool in
+            guard outboundDepth < outboundCap else { return false }
+            outboundDepth += 1
+            return true
+        }
+        guard accepted else { return false }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.outboundLock.withLock { self.outboundDepth -= 1 }
+            self.outbound.append(packet)
+            self.scheduleFlush()
+        }
+        return true
+    }
+
+    /// Queues a packet produced by the local stack.
     private func enqueue(_ packet: Data) {
         queue.async { [weak self] in
             guard let self else { return }
             self.outbound.append(packet)
-            guard !self.outboundFlushScheduled else { return }
-            self.outboundFlushScheduled = true
-            self.queue.async { [weak self] in
-                guard let self else { return }
-                self.outboundFlushScheduled = false
-                guard !self.outbound.isEmpty else { return }
-                let batch = self.outbound
-                self.outbound.removeAll(keepingCapacity: true)
-                // writePackets needs the address family per packet. Sending an
-                // IPv6 packet as AF_INET is silently dropped by the system.
-                let families = batch.map { packet -> NSNumber in
-                    let version = packet.first.map { $0 >> 4 } ?? 4
-                    return NSNumber(value: version == 6 ? AF_INET6 : AF_INET)
-                }
-                self.packetFlow.writePackets(batch, withProtocols: families)
+            self.scheduleFlush()
+        }
+    }
+
+    /// One flush per queue turn: schedule a follow-up block, and let it pick up
+    /// everything that accumulated in the meantime.
+    private func scheduleFlush() {
+        guard !outboundFlushScheduled else { return }
+        outboundFlushScheduled = true
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.outboundFlushScheduled = false
+            // A stopped provider must not hand packets to a dead flow.
+            guard self.stateLock.withLock({ self.readLoopRunning }), !self.outbound.isEmpty else { return }
+            let batch = self.outbound
+            self.outbound.removeAll(keepingCapacity: true)
+            // writePackets needs the address family per packet. Sending an
+            // IPv6 packet as AF_INET is silently dropped by the system.
+            let families = batch.map { packet -> NSNumber in
+                let version = packet.first.map { $0 >> 4 } ?? 4
+                return NSNumber(value: version == 6 ? AF_INET6 : AF_INET)
             }
+            self.packetFlow.writePackets(batch, withProtocols: families)
         }
     }
 
@@ -455,11 +496,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         }
         oldExit?.stop()
         if let oldStack { await oldStack.stop() }
+        // A transport that was stopped between the switch decision and here
+        // may still be delivering; depth is reset with the queue, not per
+        // switch.
 
         switch request.mode {
         case .localOnly:
             do {
-                try setSettings(makeSettings(mode: .localOnly, profile: nil))
+                try await setSettings(makeSettings(mode: .localOnly, profile: nil))
             } catch {
                 let snapshot = ExitSnapshot(mode: .localOnly, state: .down,
                                             lastError: "settings: \(error)")
@@ -470,7 +514,22 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 }
                 return .refused("could not apply local settings")
             }
-            await startStack()
+            guard await startStack() else {
+                let snapshot = ExitSnapshot(mode: .localOnly, state: .down,
+                                            lastError: "local stack unavailable")
+                stateLock.withLock {
+                    mode = .localOnly
+                    exitSnapshot = snapshot
+                    switching = false
+                }
+                return .refused("local stack unavailable")
+            }
+            // A stop can land while settings/start were in flight; do not
+            // install state into a provider that is already torn down.
+            guard stateLock.withLock({ started }) else {
+                if let stack = stateLock.withLock({ self.stack }) { await stack.stop() }
+                return .refused("tunnel stopped")
+            }
             let snapshot = ExitSnapshot(mode: .localOnly, state: .off)
             stateLock.withLock {
                 mode = .localOnly
@@ -492,7 +551,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 return .refused("no such exit")
             }
             do {
-                try setSettings(makeSettings(mode: .remoteExit, profile: profile))
+                try await setSettings(makeSettings(mode: .remoteExit, profile: profile))
             } catch {
                 let snapshot = ExitSnapshot(mode: .remoteExit, state: .down,
                                             lastError: "settings: \(error)")
@@ -504,6 +563,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 return .refused("could not apply exit settings")
             }
             let (transport, snapshot) = makeExit(profile: profile)
+            guard stateLock.withLock({ started }) else {
+                transport?.stop()
+                return .refused("tunnel stopped")
+            }
             stateLock.withLock {
                 mode = .remoteExit
                 exit = transport
@@ -633,9 +696,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         guard let log = stateLock.withLock({ self.log }) else { return .refused("no log") }
         await log.flush()
         let entries = await log.entries()
+        let chain = await log.chainStatus()
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
-        return ProviderReply(ok: true, payload: try? encoder.encode(entries))
+        let snapshot = AuditReply(entries: entries, chain: chain)
+        return ProviderReply(ok: true, payload: try? encoder.encode(snapshot))
     }
 
     /// Runs the sweep here, where the tunnel state actually is, and merges the
