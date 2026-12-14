@@ -39,6 +39,9 @@ final class AppModel {
 
     /// Last thing that went wrong, in words. Cleared on the next success.
     private(set) var fault: String?
+    /// Same message, shown as a modal. A fault block further down the page is
+    /// easy to miss, and a tap that does nothing visible reads as a dead button.
+    var alertFault: String?
     private(set) var isBusy = false
     private(set) var isSweeping = false
     private(set) var isRotating = false
@@ -135,10 +138,34 @@ final class AppModel {
                 break
             }
         } catch {
-            fault = String(describing: error)
-            record(.failed, reason: .providerError, note: String(describing: error))
+            let message = Self.describe(error)
+            fault = message
+            alertFault = message
+            record(.failed, reason: .providerError, note: message)
         }
         await refresh()
+    }
+
+    /// NetworkExtension reports failures as opaque domain/code pairs. Name the
+    /// ones with a known cause and keep the rest verbatim, rather than showing
+    /// "The operation couldn’t be completed."
+    static func describe(_ error: Error) -> String {
+        if let known = error as? TunnelControllerError { return known.description }
+        let ns = error as NSError
+        if ns.domain == "NEVPNErrorDomain" {
+            let hint: String
+            switch ns.code {
+            case 1: hint = "the configuration is invalid"
+            case 2: hint = "the configuration is disabled"
+            case 3: hint = "the connection failed"
+            case 4: hint = "the configuration is stale"
+            case 5: hint = "permission denied — this signature does not carry the entitlement iOS requires"
+            default: hint = "code \(ns.code)"
+            }
+            return "NEVPNErrorDomain: \(hint)."
+        }
+        let text = ns.localizedDescription
+        return text.isEmpty ? String(describing: error) : "\(ns.domain) \(ns.code): \(text)"
     }
 
     func setOnDemand(_ enabled: Bool) async {

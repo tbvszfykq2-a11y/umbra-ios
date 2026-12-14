@@ -22,6 +22,7 @@ struct AboutView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.Metric.sectionGap) {
                 intro
+                signingBlock
                 limitsBlock
                 closing
             }
@@ -45,6 +46,57 @@ struct AboutView: View {
                 .foregroundStyle(Tokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var signingBlock: some View {
+        let profile = SigningInfo.tunnelProfile()
+        let appexID = SigningInfo.tunnelBundleIdentifier()
+        let granted = profile.map { $0.hasPacketTunnel }
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(
+                title: "This build's signature",
+                detail: "Read from the embedded provisioning profile, not from the entitlements file."
+            )
+            fact("Tunnel extension", appexID ?? "no .appex found", nil)
+            fact("Signing team", profile?.teamID ?? "none (unsigned build)", nil)
+            fact(
+                "packet-tunnel-provider",
+                granted == nil
+                    ? "no profile to read"
+                    : (granted == true ? "granted" : "NOT granted"),
+                granted == false ? Tokens.Signal.alarm : nil
+            )
+            if let expiry = profile?.expiry {
+                fact("Profile expires", expiry.formatted(date: .abbreviated, time: .shortened), nil)
+            }
+            if granted == false {
+                Text("A free Apple ID cannot provision Network Extensions, so a re-signer keeps only what the profile grants and the tunnel is refused before it starts. Only a paid Apple Developer Program membership can grant it.")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.Signal.alarm)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    private func fact(_ label: String, _ value: String, _ tint: Color?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(Tokens.Ink.tertiary)
+            Spacer(minLength: 12)
+            Text(value)
+                .font(Tokens.Typography.body)
+                .foregroundStyle(tint ?? Tokens.Ink.primary)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 12)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Tokens.Line.hairline).frame(height: Tokens.Metric.hairline)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label): \(value)")
     }
 
     private var limitsBlock: some View {

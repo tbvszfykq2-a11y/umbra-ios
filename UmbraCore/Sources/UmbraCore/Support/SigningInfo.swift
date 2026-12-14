@@ -15,11 +15,29 @@ public enum SigningInfo {
         public var teamID: String?
         public var appGroups: [String]
         public var keychainGroups: [String]
+        /// `com.apple.developer.networking.networkextension`, verbatim. A free
+        /// Apple ID cannot provision this list, so an empty value here is the
+        /// difference between "the tunnel cannot start" and a bug.
+        public var networkExtensions: [String]
+        public var expiry: Date?
 
-        public init(teamID: String? = nil, appGroups: [String] = [], keychainGroups: [String] = []) {
+        public init(
+            teamID: String? = nil,
+            appGroups: [String] = [],
+            keychainGroups: [String] = [],
+            networkExtensions: [String] = [],
+            expiry: Date? = nil
+        ) {
             self.teamID = teamID
             self.appGroups = appGroups
             self.keychainGroups = keychainGroups
+            self.networkExtensions = networkExtensions
+            self.expiry = expiry
+        }
+
+        /// What iOS checks before it will save or start an NEVPN configuration.
+        public var hasPacketTunnel: Bool {
+            networkExtensions.contains("packet-tunnel-provider")
         }
     }
 
@@ -48,7 +66,42 @@ public enum SigningInfo {
         let entitlements = root["Entitlements"] as? [String: Any] ?? [:]
         let appGroups = entitlements["com.apple.security.application-groups"] as? [String] ?? []
         let keychain = entitlements["keychain-access-groups"] as? [String] ?? []
-        return Embedded(teamID: team, appGroups: appGroups, keychainGroups: keychain)
+        let extensions = entitlements["com.apple.developer.networking.networkextension"] as? [String] ?? []
+        let expiry = root["ExpirationDate"] as? Date
+        return Embedded(
+            teamID: team,
+            appGroups: appGroups,
+            keychainGroups: keychain,
+            networkExtensions: extensions,
+            expiry: expiry
+        )
+    }
+
+    /// The tunnel extension's own profile. The host app's profile says nothing
+    /// about what the appex was granted, and the appex is what iOS polices.
+    public static func tunnelProfile(in app: Bundle = .main) -> Embedded? {
+        guard let appex = tunnelAppex(in: app) else { return nil }
+        return embedded(in: appex)
+    }
+
+    /// The extension's bundle identifier as it exists on disk. A re-signer may
+    /// rewrite it to dodge an App ID collision, and a hardcoded expectation
+    /// then points `NETunnelProviderProtocol` at a bundle that is not there.
+    public static func tunnelBundleIdentifier(in app: Bundle = .main) -> String? {
+        tunnelAppex(in: app)?.bundleIdentifier
+    }
+
+    public static func tunnelAppex(in app: Bundle = .main) -> Bundle? {
+        let plugins = app.bundleURL.appendingPathComponent("PlugIns", isDirectory: true)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: plugins.path) else {
+            return nil
+        }
+        for name in names.sorted() where name.hasSuffix(".appex") {
+            if let bundle = Bundle(url: plugins.appendingPathComponent(name, isDirectory: true)) {
+                return bundle
+            }
+        }
+        return nil
     }
 
     /// Most specific first: the profile's exact grants, then the plist value,

@@ -51,6 +51,12 @@ enum TunnelControllerError: Error, CustomStringConvertible {
     case providerUnreachable
     case providerRefused(String)
     case malformedReply
+    /// The extension's provisioning profile does not grant
+    /// `com.apple.developer.networking.networkextension`.
+    case entitlementMissing(String)
+    /// `saveToPreferences` returned success but the profile is not there when
+    /// read back, so the system rejected it.
+    case profileDidNotPersist
 
     var description: String {
         switch self {
@@ -58,6 +64,9 @@ enum TunnelControllerError: Error, CustomStringConvertible {
         case .providerUnreachable: return "The extension is not answering."
         case .providerRefused(let note): return "The extension refused: \(note)"
         case .malformedReply: return "The extension sent a reply the app could not read."
+        case .entitlementMissing(let note): return note
+        case .profileDidNotPersist:
+            return "iOS accepted the save but kept no profile. That is what a missing Network Extension entitlement looks like from here."
         }
     }
 }
@@ -69,7 +78,14 @@ enum TunnelControllerError: Error, CustomStringConvertible {
 /// on-demand is only the recovery. The UI says which is which.
 final class SystemTunnelController: TunnelController {
 
-    static let providerBundleID = "com.umbra.app.umbra.tunnel"
+    /// Read from the appex on disk, not hardcoded. A re-signer may rewrite the
+    /// extension's identifier to dodge an App ID collision, and a stale literal
+    /// then points `NETunnelProviderProtocol` at a bundle that is not installed.
+    static var providerBundleID: String {
+        SigningInfo.tunnelBundleIdentifier()
+            ?? Bundle.main.bundleIdentifier.map { "\($0).tunnel" }
+            ?? "com.umbra.app.umbra.tunnel"
+    }
     static var appGroupID: String {
         let configured = Bundle.main.object(forInfoDictionaryKey: "UmbraAppGroupIdentifier") as? String
         return SigningInfo.appGroupCandidates(
@@ -82,6 +98,19 @@ final class SystemTunnelController: TunnelController {
     // MARK: - Profile
 
     func installProfile() async throws {
+        // A free Apple ID cannot provision Network Extensions, and a re-signer
+        // keeps only what the profile grants. Check the extension's own profile
+        // first so the failure is named, instead of letting the system answer
+        // with NEVPNErrorDomain 5 "permission denied" or, worse, accept the
+        // save and silently drop it.
+        if let profile = SigningInfo.tunnelProfile(), !profile.hasPacketTunnel {
+            let team = profile.teamID.map { " (team \($0))" } ?? ""
+            throw TunnelControllerError.entitlementMissing(
+                "This build was signed without the packet-tunnel-provider entitlement\(team). "
+                + "A free Apple ID cannot grant it, and neither SideStore nor AltStore can add it. "
+                + "The tunnel needs a paid Apple Developer Program membership."
+            )
+        }
         let manager = try await loadOrCreateManager()
         let proto = NETunnelProviderProtocol()
         proto.providerBundleIdentifier = Self.providerBundleID
@@ -98,6 +127,12 @@ final class SystemTunnelController: TunnelController {
         manager.isOnDemandEnabled = true
         manager.onDemandRules = Self.defaultRules()
         try await save(manager)
+        // Saving is not the same as the system accepting it. A rejected profile
+        // is simply absent on the next read, which used to leave the UI showing
+        // the same "Install profile" button forever.
+        guard let confirmed = try await loadManager(), confirmed.isEnabled else {
+            throw TunnelControllerError.profileDidNotPersist
+        }
     }
 
     func start() async throws {
@@ -180,7 +215,7 @@ final class SystemTunnelController: TunnelController {
             status = try? JSONDecoder().decode(ProviderStatus.self, from: payload)
         }
         return TunnelSnapshot(
-            state: Self.state(from: manager.connection.status),
+            state: Self.state(from: manager.connection.status, installed: true),
             bytesIn: status?.bytesIn ?? 0,
             bytesOut: status?.bytesOut ?? 0,
             installed: true,
@@ -319,9 +354,13 @@ final class SystemTunnelController: TunnelController {
         }
     }
 
-    static func state(from status: NEVPNStatus) -> TunnelState {
+    /// `.invalid` means "not configured" for a connection, but a profile that
+    /// is saved and has never been started reports it too. Reading that as
+    /// "unconfigured" made the install button re-install forever without ever
+    /// offering "Arm tunnel".
+    static func state(from status: NEVPNStatus, installed: Bool) -> TunnelState {
         switch status {
-        case .invalid: return .unconfigured
+        case .invalid: return installed ? .idle : .unconfigured
         case .disconnected: return .idle
         case .connecting: return .starting
         case .connected: return .active

@@ -34,6 +34,20 @@ struct HomeView: View {
                 StatePill(state: model.state)
             }
         }
+        // A tap that fails must say so on the spot. The fault block below the
+        // fold is not enough: the button looked dead.
+        .alert(
+            "Tunnel error",
+            isPresented: Binding(
+                get: { model.alertFault != nil },
+                set: { if !$0 { model.alertFault = nil } }
+            ),
+            presenting: model.alertFault
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { text in
+            Text(text)
+        }
     }
 
     // MARK: - State

@@ -75,5 +75,43 @@ final class SigningInfoTests: XCTestCase {
         XCTAssertEqual(parsed.teamID, "ABCDE12345")
         XCTAssertEqual(parsed.appGroups, ["ABCDE12345.group.com.umbra.app.umbra"])
         XCTAssertEqual(parsed.keychainGroups, ["ABCDE12345.com.umbra.app.umbra"])
+        // A free-team profile has no networkextension key at all.
+        XCTAssertEqual(parsed.networkExtensions, [])
+        XCTAssertFalse(parsed.hasPacketTunnel)
+    }
+
+    /// The exact shape a paid profile takes, and the case that decides whether
+    /// the tunnel can start at all.
+    func testParsesPacketTunnelGrant() throws {
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>TeamIdentifier</key><array><string>ABCDE12345</string></array>
+        <key>ExpirationDate</key><date>2027-01-02T03:04:05Z</date>
+        <key>Entitlements</key><dict>
+          <key>com.apple.developer.networking.networkextension</key>
+          <array><string>packet-tunnel-provider</string></array>
+        </dict>
+        </dict></plist>
+        """
+        let parsed = try XCTUnwrap(SigningInfo.parse(Data(plist.utf8)))
+        XCTAssertTrue(parsed.hasPacketTunnel)
+        XCTAssertEqual(parsed.networkExtensions, ["packet-tunnel-provider"])
+        XCTAssertNotNil(parsed.expiry)
+    }
+
+    /// Other Network Extension kinds must not be mistaken for a packet tunnel.
+    func testContentFilterIsNotAPacketTunnel() throws {
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>Entitlements</key><dict>
+          <key>com.apple.developer.networking.networkextension</key>
+          <array><string>content-filter-provider</string></array>
+        </dict>
+        </dict></plist>
+        """
+        let parsed = try XCTUnwrap(SigningInfo.parse(Data(plist.utf8)))
+        XCTAssertFalse(parsed.hasPacketTunnel)
     }
 }
