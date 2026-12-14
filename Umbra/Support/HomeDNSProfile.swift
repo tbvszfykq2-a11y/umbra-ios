@@ -68,6 +68,40 @@ enum HomeDNSProfile {
         cannot read the profile back. Remove it under Settings → General → VPN & \
         Device Management → Configuration Profile if you want the old resolver.
         """
+
+    /// The DNS pin on its own, with no CA payload. A tunnel client that carries
+    /// the Network Extension entitlement already does DNS itself, so handing it
+    /// the pin twice (its own plus a profile) is just two places to keep.
+    /// Parameterised so it does not go stale like this file's constants would.
+    static func dnsOnly(serverURL: String, addresses: [String]) -> Data {
+        let payload: [String: Any] = [
+            "PayloadType": "Configuration",
+            "PayloadVersion": 1,
+            "PayloadIdentifier": "com.umbra.dns.home.only",
+            "PayloadUUID": UUID().uuidString,
+            "PayloadDisplayName": "Umbra DNS only (AdGuard Home)",
+            "PayloadOrganization": "Umbra",
+            "PayloadDescription": "Pins DNS to AdGuard Home over HTTPS. The home CA is assumed to be trusted already.",
+            "PayloadContent": [
+                [
+                    "PayloadType": "com.apple.dnsSettings.managed",
+                    "PayloadVersion": 1,
+                    "PayloadIdentifier": "com.umbra.dns.home.only.settings",
+                    "PayloadUUID": UUID().uuidString,
+                    "PayloadDisplayName": "Encrypted DNS via AdGuard Home",
+                    "DNSSettings": [
+                        "DNSProtocol": "HTTPS",
+                        "ServerURL": serverURL,
+                        "ServerAddresses": addresses,
+                        "AllowFailover": true,
+                    ],
+                ]
+            ],
+        ]
+        // A manifest plist is not `Codable`, so it goes through
+        // PropertyListSerialization rather than an encoder.
+        return (try? PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)) ?? Data()
+    }
 }
 
 /// Local record of the install. Small and boring on purpose: the flag is a

@@ -441,6 +441,15 @@ final class AppModel {
         await pushExitControl()
     }
 
+    /// A `.conf` file for a client that carries the Network Extension
+    /// entitlement — a WireGuard client from the App Store can run the exit
+    /// this build cannot start. `nil` when the keychain has no key, because a
+    /// conf without one is useless.
+    func wireGuardConfigFile(for profile: ExitProfile) -> URL? {
+        guard let key = try? ExitKeychain.load(for: profile.id) else { return nil }
+        return WireGuardConfig.file(profile: profile, privateKey: key)
+    }
+
     // MARK: - Sweep
 
     func runSweep() async {

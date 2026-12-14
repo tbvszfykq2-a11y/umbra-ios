@@ -242,6 +242,15 @@ struct ExitView: View {
                     Button("Delete") { pending = .delete(profile) }
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(Tokens.Signal.alarm)
+                    // The borrowed-tunnel path: hand the exit to a client that
+                    // carries the entitlement, alongside this app.
+                    if let conf = model.wireGuardConfigFile(for: profile) {
+                        ShareLink(item: conf, preview: SharePreview("\(profile.name).conf")) {
+                            Text("Export")
+                                .font(Tokens.Typography.caption)
+                                .foregroundStyle(Tokens.Ink.secondary)
+                        }
+                    }
                 }
                 Text("\(profile.allowedIPs.joined(separator: ", ")) · keepalive \(profile.persistentKeepalive)s · MTU \(profile.mtu)")
                     .font(Tokens.Typography.caption)
