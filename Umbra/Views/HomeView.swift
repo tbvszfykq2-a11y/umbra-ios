@@ -4,6 +4,7 @@ import UmbraCore
 /// The hero. One state, one control, and the numbers that prove the state.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @State private var showTransitions = false
 
     var body: some View {
@@ -117,6 +118,14 @@ struct HomeView: View {
                 Link("Open VPN & Device Management", destination: settings)
                     .font(Tokens.Typography.caption)
                     .foregroundStyle(Tokens.Signal.accent)
+                // The flag is a note, so it can go stale if the profile was
+                // deleted in Settings. One tap resets it.
+                Button("Deleted it? Reset this") {
+                    model.clearDNSProfile()
+                    openURL(settings)
+                }
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(Tokens.Ink.tertiary)
             } else if let url = HomeDNSProfile.url {
                 Link(destination: url) {
                     HStack {

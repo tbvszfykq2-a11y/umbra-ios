@@ -189,6 +189,11 @@ final class AppModel {
         }
     }
 
+    func clearDNSProfile() {
+        dnsProfileInstalled = false
+        HomeDNSProfileStore.save(false)
+    }
+
     func setOnDemand(_ enabled: Bool) async {
         fault = nil
         do {
