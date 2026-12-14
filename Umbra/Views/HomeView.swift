@@ -11,6 +11,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: Tokens.Metric.sectionGap) {
                 stateBlock
                 primaryControl
+                dnsProfileBlock
                 if let sentence = model.blockingSentence {
                     blockingBanner(sentence)
                 }
@@ -101,6 +102,34 @@ struct HomeView: View {
         .disabled(model.isBusy || model.state == .starting || model.state == .stopping)
         .accessibilityLabel(model.primaryActionLabel)
         .accessibilityHint(model.state.detail)
+    }
+
+    /// Offered regardless of the tunnel's state: it is the only capability
+    /// that survives a free-account signature, and it is useful on its own.
+    private var dnsProfileBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(title: "Encrypted DNS", detail: HomeDNSProfile.detail)
+            if let url = HomeDNSProfile.url {
+                Link(destination: url) {
+                    HStack {
+                        Text(HomeDNSProfile.title)
+                            .font(Tokens.Typography.heading)
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(Tokens.Typography.caption)
+                    }
+                    .foregroundStyle(Tokens.Ink.primary)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Tokens.Ground.raised)
+                    .clipShape(RoundedRectangle(cornerRadius: Tokens.Metric.controlRadius, style: .continuous))
+                }
+                .accessibilityHint("Opens the profile in Safari; approve it in Settings")
+                Text(HomeDNSProfile.urlString)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.Ink.tertiary)
+            }
+        }
     }
 
     private func blockingBanner(_ sentence: String) -> some View {
