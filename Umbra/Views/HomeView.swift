@@ -108,8 +108,16 @@ struct HomeView: View {
     /// that survives a free-account signature, and it is useful on its own.
     private var dnsProfileBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeader(title: "Encrypted DNS", detail: HomeDNSProfile.detail)
-            if let url = HomeDNSProfile.url {
+            SectionHeader(
+                title: "Encrypted DNS",
+                detail: model.dnsProfileInstalled ? HomeDNSProfile.installedDetail : HomeDNSProfile.detail
+            )
+            if model.dnsProfileInstalled, let settings = HomeDNSProfile.settingsURL {
+                statusRow("Profile installed", "checkmark.circle.fill", Tokens.Signal.secure)
+                Link("Open VPN & Device Management", destination: settings)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.Signal.accent)
+            } else if let url = HomeDNSProfile.url {
                 Link(destination: url) {
                     HStack {
                         Text(HomeDNSProfile.title)
@@ -130,6 +138,14 @@ struct HomeView: View {
                     .foregroundStyle(Tokens.Ink.tertiary)
             }
         }
+    }
+
+    private func statusRow(_ text: String, _ symbol: String, _ tint: Color) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(Tokens.Typography.caption).foregroundStyle(tint)
+            Text(text).font(Tokens.Typography.body).foregroundStyle(Tokens.Ink.primary)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func blockingBanner(_ sentence: String) -> some View {

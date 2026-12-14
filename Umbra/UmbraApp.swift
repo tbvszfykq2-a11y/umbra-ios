@@ -32,6 +32,8 @@ struct UmbraApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Tokens.Signal.accent)
                 .task { await model.start() }
+                // Safari hands the profile to Settings and comes back here.
+                .onOpenURL { model.handle($0) }
         }
     }
 }

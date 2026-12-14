@@ -50,5 +50,22 @@
 	<string>$(AppIdentifierPrefix)com.umbra.app.umbra</string>
 	<key>UmbraTunnelProviderBundleIdentifier</key>
 	<string>com.umbra.app.umbra.tunnel</string>
+	<key>UmbraDNSProfileURL</key>
+	<string>http://10.200.200.1:9090/ipa/umbra-dns-adguard.mobileconfig</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.umbra.app.umbra.dns</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>umbra</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>App-Prefs</string>
+	</array>
 </dict>
 </plist>

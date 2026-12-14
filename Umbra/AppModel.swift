@@ -42,6 +42,10 @@ final class AppModel {
     /// Same message, shown as a modal. A fault block further down the page is
     /// easy to miss, and a tap that does nothing visible reads as a dead button.
     var alertFault: String?
+
+    /// `installed` is what the user told us by finishing the profile install.
+    /// There is no API to read it back, so it is recorded, not measured.
+    private(set) var dnsProfileInstalled = HomeDNSProfileStore.load()
     private(set) var isBusy = false
     private(set) var isSweeping = false
     private(set) var isRotating = false
@@ -166,6 +170,23 @@ final class AppModel {
         }
         let text = ns.localizedDescription
         return text.isEmpty ? String(describing: error) : "\(ns.domain) \(ns.code): \(text)"
+    }
+
+    // MARK: - DNS profile
+
+    /// Called from the `umbra://` open callback. Safari opens it after handing
+    /// the profile to Settings, so this is the only signal the app gets.
+    func handle(_ url: URL) {
+        switch HomeDNSProfile.callback(from: url) {
+        case .done:
+            dnsProfileInstalled = true
+            HomeDNSProfileStore.save(true)
+        case .cancelled:
+            dnsProfileInstalled = false
+            HomeDNSProfileStore.save(false)
+        case .unrelated:
+            break
+        }
     }
 
     func setOnDemand(_ enabled: Bool) async {
