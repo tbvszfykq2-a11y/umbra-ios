@@ -8,8 +8,17 @@ import WireGuardGo
 /// The Go side owns Noise, replay protection and rekeying. This class owns the
 /// lifetime: one device per active profile, torn down before a switch, and a
 /// nil device means no packets can be written.
+///
+/// The lock covers the slot, not the call: `Stop` takes the device out and
+/// closes it without holding it, so a slow `WritePacket` cannot deadlock
+/// against teardown and a double `stop()` cannot double-close.
 final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSinkProtocol {
-    var onPacket: ((Data) -> Bool)?
+    private let onPacketStorage = PacketHandler()
+
+    var onPacket: ((Data) -> Bool)? {
+        get { onPacketStorage.handler }
+        set { onPacketStorage.handler = newValue }
+    }
 
     private var tunnel: WireGuardGoMobileTunnel?
     private var profileID: UUID?
@@ -55,7 +64,6 @@ final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSinkP
             throw ExitTransportError.badConfiguration(error.localizedDescription)
         }
     }
-
     func stop() {
         lock.lock()
         let device = tunnel
@@ -64,11 +72,20 @@ final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSinkP
         device?.stop()
     }
 
+    /// Takes the packet handler out first, so anything still holding this
+    /// object cannot write into a provider that has already torn down.
+    func detach() {
+        onPacketStorage.handler = nil
+        stop()
+    }
+
     func write(_ packet: Data) -> Bool {
         lock.lock()
         let device = tunnel
         lock.unlock()
         guard let device else { return false }
+        // Go's WritePacket is safe against a concurrent Stop (it takes the
+        // device's read lock and returns "stopped"), so no lock is held here.
         do {
             try device.writePacket(packet)
             return true
@@ -116,8 +133,20 @@ final class WireGuardExit: NSObject, ExitTransport, WireGuardGoMobilePacketSinkP
     // MARK: - WireGuardGoPacketSink
 
     @objc func deliver(_ packet: Data?) -> Bool {
-        guard let packet, !packet.isEmpty, let onPacket else { return false }
+        guard let packet, !packet.isEmpty, let onPacket = onPacketStorage.handler else { return false }
         return onPacket(packet)
+    }
+}
+
+/// Small locked box for the callback. `deliver` runs on a Go thread while
+/// `start` may be assigning the handler on another.
+private final class PacketHandler: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: ((Data) -> Bool)?
+
+    var handler: ((Data) -> Bool)? {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); defer { lock.unlock() }; stored = newValue }
     }
 }
 
@@ -132,6 +161,7 @@ final class WireGuardExit: NSObject, ExitTransport {
     }
     func stop() {}
     func write(_ packet: Data) -> Bool { false }
+    func detach() {}
     func status() -> ExitSnapshot {
         ExitSnapshot(mode: .remoteExit, state: .unavailable,
                      lastError: ExitTransportError.unavailable.description)

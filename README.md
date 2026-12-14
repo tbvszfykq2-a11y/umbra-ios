@@ -59,7 +59,7 @@ overwrite the hand-written `Info.plist`s, dropping `NSExtension` and the
 cd UmbraCore && swift test
 ```
 
-88 tests, including the RFC 8439 ChaCha20-Poly1305 vectors and the RFC 5869
+92 tests, including the RFC 8439 ChaCha20-Poly1305 vectors and the RFC 5869
 HKDF vectors, the replay window, the record layer's tamper cases, the leak
 scoring rules, and exit-profile validation.
 

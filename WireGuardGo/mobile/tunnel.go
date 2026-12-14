@@ -92,17 +92,18 @@ func Start(cfgJSON string, sink PacketSink) (*Tunnel, error) {
 
 	uapi, err := uapiConfig(cfg)
 	if err != nil {
-		t.abort()
+		_ = t.Close()
+		_ = b.Close()
 		return nil, err
 	}
 	if err := dev.IpcSet(uapi); err != nil {
 		dev.Close()
-		t.abort()
+		_ = b.Close()
 		return nil, fmt.Errorf("ipc: %w", err)
 	}
 	if err := dev.Up(); err != nil {
 		dev.Close()
-		t.abort()
+		_ = b.Close()
 		return nil, fmt.Errorf("up: %w", err)
 	}
 	return &Tunnel{dev: dev, tun: t, bind: b}, nil
@@ -434,9 +435,22 @@ func (b *udpBind) SetMark(uint32) error { return nil }
 func (b *udpBind) BatchSize() int       { return 1 }
 
 func (b *udpBind) ParseEndpoint(s string) (conn.Endpoint, error) {
-	addr, err := netip.ParseAddrPort(s)
+	if addr, err := netip.ParseAddrPort(s); err == nil && addr.Port() != 0 {
+		return &udpEndpoint{addr: addr}, nil
+	}
+	// Profiles may name the exit instead of pinning an IP. The UAPI accepts
+	// hostnames, so resolve here rather than rejecting the profile.
+	host, port, err := net.SplitHostPort(s)
 	if err != nil {
 		return nil, err
 	}
-	return &udpEndpoint{addr: addr}, nil
+	resolved, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, port))
+	if err != nil {
+		return nil, err
+	}
+	addr, ok := netip.AddrFromSlice(resolved.IP)
+	if !ok || resolved.Port < 1 || resolved.Port > 65535 {
+		return nil, fmt.Errorf("unusable endpoint %q", s)
+	}
+	return &udpEndpoint{addr: netip.AddrPortFrom(addr.Unmap(), uint16(resolved.Port))}, nil
 }

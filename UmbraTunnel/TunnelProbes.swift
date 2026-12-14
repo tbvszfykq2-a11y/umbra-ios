@@ -70,22 +70,27 @@ struct RouteProbe: RouteTableProbe {
     let id = "route.default"
     let ipv4Default: Bool
     let ipv6Default: Bool
+    let address: String
+    let mtu: Int
 
     init(settings: NEPacketTunnelNetworkSettings) {
         ipv4Default = settings.ipv4Settings?.includedRoutes?
             .contains { Self.isDefault($0.destinationAddress) } ?? false
         ipv6Default = settings.ipv6Settings?.includedRoutes?
             .contains { Self.isDefault($0.destinationAddress) } ?? false
+        address = settings.ipv4Settings?.addresses.first ?? ""
+        mtu = settings.mtu?.intValue ?? 0
     }
 
     func defaultRoute(_ context: LeakContext) async throws -> LeakObservation {
         guard ipv4Default else {
             return .fail("No IPv4 default route is claimed by the tunnel.", confidence: .measured)
         }
+        let iface = address.isEmpty ? "the tunnel address" : address
         if ipv6Default {
-            return .pass("IPv4 and IPv6 defaults are both claimed.", confidence: .measured)
+            return .pass("IPv4 and IPv6 defaults are claimed on \(iface), MTU \(mtu).", confidence: .measured)
         }
-        return .warn("IPv4 default is claimed but IPv6 is not. See route.ipv6.", confidence: .measured)
+        return .warn("IPv4 default is claimed on \(iface) (MTU \(mtu)) but IPv6 is not. See route.ipv6.", confidence: .measured)
     }
 
     /// `NEIPv4Route.default()` reports `0.0.0.0`; `NEIPv6Route.default()`

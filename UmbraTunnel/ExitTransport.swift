@@ -13,6 +13,8 @@ protocol ExitTransport: AnyObject {
     /// Returns false when the packet could not be handed to the transport.
     func write(_ packet: Data) -> Bool
     func status() -> ExitSnapshot
+    /// Stops the transport and detaches its packet callback.
+    func detach()
 }
 
 enum ExitTransportError: Error, CustomStringConvertible {

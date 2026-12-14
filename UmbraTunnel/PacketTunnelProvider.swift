@@ -254,7 +254,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             log = nil
             return (e, s, l)
         }
-        oldExit?.stop()
+        oldExit?.detach()
         if let oldStack { await oldStack.stop() }
         if let oldLog { await oldLog.stop() }
         classifier = nil
@@ -311,9 +311,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         return settings
     }
 
-    /// Turns the exit-assigned CIDR into the address and dotted mask NeIPv4
-    /// wants. Invalid values are rejected by ExitProfile.validate before this
-    /// runs; nil means the profile did not carry one.
+    /// Client address and MTU actually installed, for the leak sweep. The
+    /// sweep's Assert is about the live interface, not the profile text.
+    private static func installedInterface(mode: TunnelMode, profile: ExitProfile?) -> (address: String, mtu: Int) {
+        guard mode == .remoteExit else {
+            return (TunnelConstants.tunnelIPv4, Int(TunnelConstants.mtu))
+        }
+        let parsed = ipv4Interface(profile?.address)
+        return (parsed?.address ?? TunnelConstants.exitClientIPv4, Int(profile?.mtu ?? TunnelConstants.exitMTU))
+    }
     private static func ipv4Interface(_ cidr: String?) -> (address: String, mask: String)? {
         guard let cidr else { return nil }
         let parts = cidr.split(separator: "/", omittingEmptySubsequences: false)
@@ -494,7 +500,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             stack = nil
             return (e, s)
         }
-        oldExit?.stop()
+        oldExit?.detach()
         if let oldStack { await oldStack.stop() }
         // A transport that was stopped between the switch decision and here
         // may still be delivering; depth is reset with the queue, not per
@@ -564,7 +570,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             }
             let (transport, snapshot) = makeExit(profile: profile)
             guard stateLock.withLock({ started }) else {
-                transport?.stop()
+                transport?.detach()
                 return .refused("tunnel stopped")
             }
             stateLock.withLock {
